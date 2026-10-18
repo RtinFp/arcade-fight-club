@@ -101,6 +101,9 @@ document.addEventListener("DOMContentLoaded", () => {
             if (window.PLAYER_ROLE === "host") {
                 gameState.fight = !gameState.fight;
                 if (!gameState.fight) {
+                    playerActions.player_two.jump = false;
+                    playerActions.player_two.melee = false;
+                    playerActions.player_two.special = false;
                     document.getElementById("ready").style.display = "flex";
                     emitPauseSync(true);
                 } else {

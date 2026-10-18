@@ -30,6 +30,50 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 _recent_scores = {}
 _SCORE_DEDUP_SEC = 45
 
+# Host→joiner snapshots: keep latest only and pace emits so Socket.IO never
+# builds a multi-second FIFO of historical poses (the ~20s joiner lag bug).
+_STATE_EMIT_INTERVAL = 0.05  # 20 Hz max
+_latest_game_state = {}
+_last_state_emit = {}
+_pending_state_emit = {}
+
+
+def clear_room_net_state(room_id):
+    _latest_game_state.pop(room_id, None)
+    _last_state_emit.pop(room_id, None)
+    _pending_state_emit.pop(room_id, None)
+
+
+def _emit_latest_game_state(room_id, skip_sid):
+    state = _latest_game_state.get(room_id)
+    if state is None:
+        return
+    _last_state_emit[room_id] = time.monotonic()
+    _pending_state_emit.pop(room_id, None)
+    # volatile: drop if the peer can't take it; never queue old snapshots.
+    socketio.emit(
+        "game_state_update",
+        state,
+        room=room_id,
+        skip_sid=skip_sid,
+        volatile=True,
+    )
+
+
+def _schedule_state_emit(room_id, skip_sid, delay):
+    if _pending_state_emit.get(room_id):
+        return
+
+    def _flush():
+        eventlet.sleep(delay)
+        _pending_state_emit.pop(room_id, None)
+        if room_id not in _latest_game_state:
+            return
+        _emit_latest_game_state(room_id, skip_sid)
+
+    _pending_state_emit[room_id] = True
+    socketio.start_background_task(_flush)
+
 
 def get_db():
     if "db" not in g:
@@ -192,6 +236,7 @@ def delete_room(room_id):
     db.execute("DELETE FROM rooms WHERE room_id = ?", (room_id,))
     db.commit()
     db.close()
+    clear_room_net_state(room_id)
 
 
 def end_match_for_peer(room_id, leaving_sid, reason="disconnect"):
@@ -555,7 +600,16 @@ def handle_game_state(data):
     state = data.get("state")
     if not room_id or state is None:
         return
-    emit("game_state_update", state, room=room_id, skip_sid=request.sid)
+
+    # Always overwrite — only the freshest pose matters for a render client.
+    _latest_game_state[room_id] = state
+    now = time.monotonic()
+    last = _last_state_emit.get(room_id, 0.0)
+    wait = _STATE_EMIT_INTERVAL - (now - last)
+    if wait <= 0:
+        _emit_latest_game_state(room_id, request.sid)
+    else:
+        _schedule_state_emit(room_id, request.sid, wait)
 
 
 @socketio.on("pause_request")

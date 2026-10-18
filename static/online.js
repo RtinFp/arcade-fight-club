@@ -3,6 +3,11 @@ import {
     player_two,
     gameState,
     TICK_MS,
+    gravity,
+    players_velocity,
+    players_jump,
+    flat_point,
+    JUMP_COOLDOWN_TICKS,
 } from "./core.js";
 import { reportMatchResult } from "./results.js";
 import { playerActions } from "./input.js";
@@ -18,13 +23,16 @@ let matchEnded = false;
 let stateSeq = 0;
 let lastInputSnapshotTime = 0;
 
-const SEND_EVERY_TICKS = 1; // 60 Hz snapshots — fighter netcode wants this
+const SEND_EVERY_TICKS = 3; // ~20 Hz snapshots — enough to interpolate fighters
 const INPUT_SNAPSHOT_INTERVAL = 100;
-const INTERP_DELAY_MS = 80; // sit this far behind the latest host tick
-const MIN_BUFFER_SNAPSHOTS = 5;
-const MAX_SNAPSHOTS = 24;
+const INTERP_DELAY_MS = 50;
+const MIN_BUFFER_SNAPSHOTS = 2;
+const MAX_SNAPSHOTS = 8;
 const MAX_EXTRAPOLATE_TICKS = 4;
-const PLAYBACK_CORRECT = 0.1;
+const PLAYBACK_CORRECT = 0.25;
+const CATCHUP_THRESHOLD_MS = 100;
+const RECONCILE_SNAP_PX = 80;
+const RECONCILE_BLEND = 0.35;
 
 const joinerHeld = {
     left: false,
@@ -37,6 +45,10 @@ const snapshotBuffer = [];
 let playbackTime = null;
 let bufferReady = false;
 let simTick = 0;
+let predVy = 0;
+let predJumpCd = 0;
+let predInitialized = false;
+let lastReconcileSeq = -1;
 
 function actionToKey(action) {
     for (const [code, act] of Object.entries(STANDARD_MAPPING)) {
@@ -58,6 +70,10 @@ function getSpriteName(player) {
     if (player.image === player.sprites.return.image) return "return";
     if (player.image === player.sprites.jump.image) return "jump";
     return "idle";
+}
+
+function round1(n) {
+    return Math.round(Number(n) * 10) / 10;
 }
 
 function applyHudNames(hostName, joinerName) {
@@ -177,10 +193,10 @@ function applyRemoteAction(actionData) {
 
 function packPlayer(player) {
     return {
-        x: player.position.x,
-        y: player.position.y,
-        vx: player.velocity.x,
-        vy: player.velocity.y,
+        x: round1(player.position.x),
+        y: round1(player.position.y),
+        vx: round1(player.velocity.x),
+        vy: round1(player.velocity.y),
         health: player.health,
         power: player.power_c,
         facing: player.facing,
@@ -194,6 +210,12 @@ function packPlayer(player) {
 
 function pushSnapshot(state) {
     if (typeof state.seq !== "number") return;
+
+    // Host reconnect / seq reset — drop stale buffer so we don't freeze forever.
+    if (snapshotBuffer.length && state.seq < snapshotBuffer[snapshotBuffer.length - 1].seq) {
+        resetJoinerBuffer();
+    }
+
     if (snapshotBuffer.length && state.seq <= snapshotBuffer[snapshotBuffer.length - 1].seq) {
         return;
     }
@@ -301,10 +323,109 @@ function applyPose(player, pose) {
     player.applyRemoteVisual(pose.sprite, pose.frame);
 }
 
-function applyRenderedState(state) {
-    applyPose(player_one, state.p1);
-    applyPose(player_two, state.p2);
-    applyUiBars(state);
+function applyRemoteAuthoritative(player, pose) {
+    applyPose(player, pose);
+}
+
+function reconcileLocalPlayer(player, pose) {
+    const dx = pose.x - player.position.x;
+    const dy = pose.y - player.position.y;
+    const err = Math.hypot(dx, dy);
+
+    if (!predInitialized || err > RECONCILE_SNAP_PX) {
+        player.position.x = pose.x;
+        player.position.y = pose.y;
+        predVy = pose.vy || 0;
+        predInitialized = true;
+    } else {
+        player.position.x += dx * RECONCILE_BLEND;
+        player.position.y += dy * RECONCILE_BLEND;
+        predVy = lerp(predVy, pose.vy || 0, RECONCILE_BLEND);
+    }
+
+    player.velocity.x = 0;
+    player.velocity.y = 0;
+    player.health = pose.health;
+    player.power_c = pose.power;
+    player.facing = pose.facing;
+    player.blocking = !!pose.blocking;
+    player.blockFlashTicks = pose.blockFlash ? 2 : 0;
+    player.dodgeFlashTicks = pose.dodgeFlash ? 2 : 0;
+    // Prefer host combat visuals; movement prediction only owns x/y between snaps.
+    player.applyRemoteVisual(pose.sprite, pose.frame);
+}
+
+function predictLocalJoiner(ticks) {
+    if (!gameState.fight || gameState.gameOver || matchEnded) return;
+    if (!predInitialized || ticks <= 0) return;
+
+    const canvas = document.querySelector("canvas");
+    if (!canvas) return;
+    const floorY = canvas.height - flat_point - player_two.height;
+    const combatLock =
+        player_two.image === player_two.sprites.hit.image ||
+        player_two.image === player_two.sprites.kick.image ||
+        player_two.image === player_two.sprites.getHit.image;
+
+    for (let i = 0; i < ticks; i++) {
+        if (predJumpCd > 0) predJumpCd -= 1;
+
+        player_two.blocking = !!joinerHeld.block;
+
+        if (player_two.blocking) {
+            player_two.velocity.x = 0;
+        } else if (joinerHeld.left) {
+            player_two.velocity.x = -players_velocity;
+            player_two.facing = -1;
+        } else if (joinerHeld.right) {
+            player_two.velocity.x = players_velocity;
+            player_two.facing = 1;
+        } else {
+            player_two.velocity.x = 0;
+        }
+
+        player_two.position.x += player_two.velocity.x;
+        predVy += gravity;
+        player_two.position.y += predVy;
+
+        if (player_two.position.y >= floorY) {
+            player_two.position.y = floorY;
+            predVy = 0;
+        }
+
+        if (player_two.position.x < -50) player_two.position.x = -50;
+        if (player_two.position.x > canvas.width - 50) {
+            player_two.position.x = canvas.width - 50;
+        }
+    }
+
+    player_two.velocity.y = 0;
+
+    if (!combatLock) {
+        if (predVy < -1) {
+            player_two.applyRemoteVisual("jump", player_two.frames_current);
+        } else if (player_two.blocking) {
+            player_two.applyRemoteVisual("idle", 0);
+        } else if (joinerHeld.left) {
+            player_two.applyRemoteVisual("return", player_two.frames_current);
+        } else if (joinerHeld.right) {
+            player_two.applyRemoteVisual("run", player_two.frames_current);
+        } else {
+            player_two.applyRemoteVisual("idle", 0);
+        }
+    }
+}
+
+function tryPredictJump() {
+    if (!gameState.fight || gameState.gameOver || matchEnded) return;
+    if (!predInitialized || predJumpCd > 0) return;
+    const canvas = document.querySelector("canvas");
+    if (!canvas) return;
+    const floorY = canvas.height - flat_point - player_two.height;
+    if (player_two.position.y < floorY - 4) return;
+    predVy = players_jump;
+    predJumpCd = JUMP_COOLDOWN_TICKS;
+    player_two.blocking = false;
 }
 
 function applyUiBars(state) {
@@ -346,6 +467,10 @@ function resetJoinerBuffer() {
     snapshotBuffer.length = 0;
     playbackTime = null;
     bufferReady = false;
+    predInitialized = false;
+    predVy = 0;
+    predJumpCd = 0;
+    lastReconcileSeq = -1;
 }
 
 function emitJoinerAction(action) {
@@ -430,8 +555,16 @@ export function initOnline(room, role, narrator, tyler) {
     bufferReady = false;
     simTick = 0;
     stateSeq = 0;
+    predInitialized = false;
+    predVy = 0;
+    predJumpCd = 0;
+    lastReconcileSeq = -1;
 
-    socket = io({ withCredentials: true });
+    socket = io({
+        withCredentials: true,
+        transports: ["websocket"],
+        upgrade: false,
+    });
 
     socket.on("connect_error", () => {
         showDisconnectMessage("Could not connect");
@@ -448,7 +581,7 @@ export function initOnline(room, role, narrator, tyler) {
         if (data) {
             applyHudNames(data.host, data.joiner);
         }
-        // Drop waiting-room snapshots so the joiner doesn't replay 400ms of idle.
+        // Drop waiting-room snapshots so the joiner doesn't replay idle poses.
         if (!isHost) resetJoinerBuffer();
         gameState.fight = true;
         gameState.gameOver = false;
@@ -473,6 +606,10 @@ export function initOnline(room, role, narrator, tyler) {
             if (matchEnded || gameState.gameOver || !connectionAlive) return;
             if (gameState.fight) {
                 gameState.fight = false;
+                // Drop unconsumed one-shots so resume doesn't surprise-jump/attack.
+                playerActions.player_two.jump = false;
+                playerActions.player_two.melee = false;
+                playerActions.player_two.special = false;
                 document.getElementById("ready").style.display = "flex";
                 emitPauseSync(true);
             } else {
@@ -499,6 +636,7 @@ export function initOnline(room, role, narrator, tyler) {
             if (action === ACTIONS.LEFT) joinerHeld.left = true;
             if (action === ACTIONS.RIGHT) joinerHeld.right = true;
             if (action === ACTIONS.BLOCK) joinerHeld.block = true;
+            if (action === ACTIONS.JUMP) tryPredictJump();
 
             const key = actionToKey(action);
             if (key) {
@@ -596,10 +734,7 @@ export function updateOnlineJoiner(frameMs = TICK_MS) {
     const oldest = snapshotBuffer[0];
     const span = newest.t - oldest.t;
     const dt = Math.max(0, Math.min(50, frameMs));
-
-    if (frameMs > 80 && bufferReady) {
-        playbackTime = newest.t - INTERP_DELAY_MS;
-    }
+    const predTicks = Math.max(1, Math.round(dt / TICK_MS));
 
     if (!bufferReady) {
         if (snapshotBuffer.length >= MIN_BUFFER_SNAPSHOTS && span >= INTERP_DELAY_MS) {
@@ -607,7 +742,18 @@ export function updateOnlineJoiner(frameMs = TICK_MS) {
             playbackTime = newest.t - INTERP_DELAY_MS;
             if (playbackTime < oldest.t) playbackTime = oldest.t;
         } else {
-            applyRenderedState(newest);
+            applyRemoteAuthoritative(player_one, newest.p1);
+            if (newest.seq !== lastReconcileSeq) {
+                reconcileLocalPlayer(player_two, newest.p2);
+                lastReconcileSeq = newest.seq;
+            } else {
+                player_two.health = newest.p2.health;
+                player_two.power_c = newest.p2.power;
+                player_two.blocking = !!newest.p2.blocking;
+                player_two.applyRemoteVisual(newest.p2.sprite, newest.p2.frame);
+            }
+            applyUiBars(newest);
+            predictLocalJoiner(predTicks);
             return;
         }
     }
@@ -617,7 +763,12 @@ export function updateOnlineJoiner(frameMs = TICK_MS) {
     } else {
         playbackTime += dt;
         const target = newest.t - INTERP_DELAY_MS;
-        playbackTime += (target - playbackTime) * PLAYBACK_CORRECT;
+        // Hard catch-up — never crawl through a delayed stream.
+        if (newest.t - playbackTime > CATCHUP_THRESHOLD_MS || frameMs > 80) {
+            playbackTime = target;
+        } else {
+            playbackTime += (target - playbackTime) * PLAYBACK_CORRECT;
+        }
     }
 
     if (playbackTime < oldest.t) playbackTime = oldest.t;
@@ -626,5 +777,35 @@ export function updateOnlineJoiner(frameMs = TICK_MS) {
     if (playbackTime > newest.t + maxAhead) playbackTime = newest.t + maxAhead;
 
     const state = sampleBufferedState(playbackTime) || newest;
-    applyRenderedState(state);
+    applyRemoteAuthoritative(player_one, state.p1);
+
+    // Reconcile local fighter only when a new host snapshot arrives.
+    if (newest.seq !== lastReconcileSeq) {
+        reconcileLocalPlayer(player_two, newest.p2);
+        lastReconcileSeq = newest.seq;
+    } else {
+        player_two.health = newest.p2.health;
+        player_two.power_c = newest.p2.power;
+        if (
+            newest.p2.sprite === "hit" ||
+            newest.p2.sprite === "kick" ||
+            newest.p2.sprite === "getHit"
+        ) {
+            player_two.applyRemoteVisual(newest.p2.sprite, newest.p2.frame);
+        }
+        player_two.blocking = !!joinerHeld.block || !!newest.p2.blocking;
+        player_two.blockFlashTicks = newest.p2.blockFlash ? 2 : player_two.blockFlashTicks;
+        player_two.dodgeFlashTicks = newest.p2.dodgeFlash ? 2 : player_two.dodgeFlashTicks;
+    }
+
+    applyUiBars({
+        p1: state.p1,
+        p2: {
+            health: player_two.health,
+            power: player_two.power_c,
+        },
+    });
+
+    // Advance local P2 from held keys between authoritative poses.
+    predictLocalJoiner(predTicks);
 }
