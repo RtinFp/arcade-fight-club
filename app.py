@@ -596,7 +596,17 @@ def handle_game_state(data):
         return
     room_id = data.get("room")
     state = data.get("state")
-    if not room_id or state is None:
+    if not room_id or not isinstance(state, dict):
+        return
+
+    # A knockout must reach the joiner before a leave or disconnect can
+    # turn it into a forfeit. Bypass the ordinary movement update timer.
+    if state.get("gameOver"):
+        room = get_room(room_id)
+        if not room or room["host_sid"] != request.sid:
+            return
+        emit("game_state_update", state, room=room_id, skip_sid=request.sid)
+        delete_room(room_id)
         return
 
     # Always overwrite — only the freshest pose matters for a render client.

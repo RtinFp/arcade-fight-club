@@ -424,9 +424,14 @@ function applyGameOverFromState(state) {
 
     gameState.fight = false;
     gameState.gameOver = true;
+    matchEnded = true;
+    applyPose(player_one, state.p1);
+    applyPose(player_two, state.p2);
+    applyUiBars(state);
+    document.getElementById("ready").style.display = "none";
 
     document.querySelector("#log").style.display = "flex";
-    document.querySelector("#log_title").innerHTML = state.winner + " wins!";
+    document.querySelector("#log_title").textContent = state.winner + " wins!";
     const p1Name = window.PLAYER_ONE_NAME || narrator_title;
     const p2Name = window.PLAYER_TWO_NAME || tyler_title;
     if (state.winner === p1Name) {
@@ -595,6 +600,10 @@ export function initOnline(room, role, narrator, tyler) {
     } else {
         socket.on("game_state_update", (state) => {
             if (matchEnded) return;
+            if (state.gameOver) {
+                applyGameOverFromState(state);
+                return;
+            }
             pushSnapshot(state);
         });
 
@@ -651,7 +660,8 @@ export function initOnline(room, role, narrator, tyler) {
 export function updateOnlineHost() {
     if (!isHost || !connectionAlive || !socket || matchEnded) return;
     simTick += 1;
-    if (simTick % SEND_EVERY_TICKS !== 0) return;
+    const gameOver = player_one.health <= 0 || player_two.health <= 0;
+    if (!gameOver && simTick % SEND_EVERY_TICKS !== 0) return;
     stateSeq = simTick;
 
     let winner = null;
@@ -666,23 +676,12 @@ export function updateOnlineHost() {
         p1: packPlayer(player_one),
         p2: packPlayer(player_two),
         fightActive: gameState.fight,
-        gameOver: player_one.health <= 0 || player_two.health <= 0,
+        gameOver,
         winner,
     };
     socket.emit("game_state", { room: roomId, state });
 
-    if (state.gameOver && document.getElementById("log").style.display !== "flex") {
-        document.querySelector("#log").style.display = "flex";
-        document.querySelector("#log_title").innerHTML = winner + " wins!";
-        // Score is posted from the host sim loop; this only fills local UI state.
-        if (winner === p1Name) {
-            reportMatchResult(p1Name, p2Name, { record: false });
-        } else {
-            reportMatchResult(p2Name, p1Name, { record: false });
-        }
-        gameState.fight = false;
-        gameState.gameOver = true;
-    }
+    if (gameOver) matchEnded = true;
 }
 
 export function updateOnlineJoiner(frameMs = TICK_MS) {
@@ -691,8 +690,6 @@ export function updateOnlineJoiner(frameMs = TICK_MS) {
 
     const newest = snapshotBuffer[snapshotBuffer.length - 1];
     if (!newest) return;
-
-    applyGameOverFromState(newest);
 
     const oldest = snapshotBuffer[0];
     const span = newest.t - oldest.t;

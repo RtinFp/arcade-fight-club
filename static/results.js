@@ -1,6 +1,7 @@
 import { setMatchResult, matchResult } from "./core.js";
 
 let resultSent = false;
+let recordedByHost = false;
 
 function isPlaceholderName(name) {
     return (
@@ -16,7 +17,9 @@ function isPlaceholderName(name) {
 // Writes the local matchResult and optionally posts once to /result.
 export async function reportMatchResult(winner, loser, { record = true } = {}) {
     setMatchResult(winner, loser);
-    if (!record || resultSent) return;
+    // The joiner also runs the OK button's backup handler after a KO.
+    if (!record) recordedByHost = true;
+    if (recordedByHost || resultSent) return;
     if (isPlaceholderName(winner) || isPlaceholderName(loser) || winner === loser) return;
 
     resultSent = true;
