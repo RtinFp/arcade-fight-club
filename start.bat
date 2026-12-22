@@ -23,6 +23,6 @@ copy /y requirements.txt .venv\installed.txt >nul
 if not errorlevel 1 exit /b 0
 
 :failed
-echo Check that Python 3.13 is installed, setup has internet access and port 5000 is free.
+echo Check that Python 3.13 is installed, setup has internet access and a port from 5000 to 5010 is free.
 pause
 exit /b 1

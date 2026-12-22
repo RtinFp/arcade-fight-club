@@ -39,6 +39,16 @@ class MatchTest(unittest.TestCase):
         self.joiner.get_received()
         self.host.get_received()
 
+    def test_startup_skips_an_occupied_port(self):
+        import socket
+
+        host = "127.0.0.1"
+        first = self.game.choose_port(host)
+        with socket.socket() as running:
+            running.bind((host, first))
+            running.listen()
+            self.assertGreater(self.game.choose_port(host), first)
+
     def test_lost_connection_does_not_award_a_win(self):
         self.host.disconnect()
         events = self.joiner.get_received()

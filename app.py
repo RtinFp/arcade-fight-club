@@ -620,6 +620,19 @@ def handle_disconnect(reason=None):
         break
 
 
+def choose_port(host):
+    import socket
+
+    for port in range(5000, 5011):
+        with socket.socket() as probe:
+            try:
+                probe.bind((host, port))
+                return port
+            except OSError:
+                continue
+    raise OSError("No available port between 5000 and 5010")
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -627,8 +640,10 @@ if __name__ == "__main__":
     parser.add_argument("--lan", action="store_true", help="allow a second PC on your network")
     args = parser.parse_args()
     host = "0.0.0.0" if args.lan else "127.0.0.1"
-    print("Arcade Fight Club    http://127.0.0.1:5000", flush=True)
+    port = choose_port(host)
+    app.config["SESSION_COOKIE_NAME"] = f"afc_{port}"
+    print(f"Arcade Fight Club    http://127.0.0.1:{port}", flush=True)
     if args.lan:
-        print("LAN enabled. Use this computer's network address and port 5000 on the other PC.", flush=True)
+        print(f"LAN enabled. Use this computer's network address and port {port} on the other PC.", flush=True)
     print("Press Ctrl+C to stop the game server.", flush=True)
-    socketio.run(app, debug=False, host=host, port=5000, use_reloader=False)
+    socketio.run(app, debug=False, host=host, port=port, use_reloader=False)
