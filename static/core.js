@@ -111,6 +111,33 @@ export class Background {
     }
 }
 
+// These steps also run on the joiner when replaying unconfirmed input.
+export function applyMovement(fighter, input, canvas) {
+    const direction = input.left ? -1 : input.right ? 1 : 0;
+    fighter.velocity.x = direction * players_velocity;
+    if (direction) fighter.facing = direction;
+
+    if (input.jump && fighter.jumpCooldown <= 0 &&
+        fighter.position.y + fighter.height >= canvas.height - flat_point) {
+        fighter.velocity.y = players_jump;
+        fighter.jumpCooldown = JUMP_COOLDOWN_TICKS;
+        return true;
+    }
+    return false;
+}
+
+export function stepMovement(fighter, canvas) {
+    const { position, velocity, width, height } = fighter;
+    const nextX = position.x + velocity.x;
+    position.x = arenaX(nextX, width, canvas.width);
+    if (position.x !== nextX) velocity.x = 0;
+
+    const floor = canvas.height - flat_point - height;
+    position.y = Math.min(floor, position.y + velocity.y);
+    velocity.y = position.y === floor ? 0 : velocity.y + gravity;
+    if (fighter.jumpCooldown > 0) fighter.jumpCooldown--;
+}
+
 export class Sprite extends Background {
     constructor({
         position,
@@ -214,7 +241,6 @@ export class Sprite extends Background {
         }
         if (this.meleeCooldown > 0) this.meleeCooldown--;
         if (this.specialCooldown > 0) this.specialCooldown--;
-        if (this.jumpCooldown > 0) this.jumpCooldown--;
         if (this.dodgeFlashTicks > 0) this.dodgeFlashTicks--;
     }
 
@@ -255,21 +281,7 @@ export class Sprite extends Background {
     }
 
     stepPhysics() {
-        const canvas = document.querySelector("canvas");
-        const nextX = this.position.x + this.velocity.x;
-        this.position.x = arenaX(nextX, this.width, canvas.width);
-        if (this.position.x !== nextX) this.velocity.x = 0;
-        this.position.y += this.velocity.y;
-
-        if (
-            this.position.y + this.height + this.velocity.y >=
-            canvas.height - flat_point
-        ) {
-            this.velocity.y = 0;
-        } else {
-            this.velocity.y += gravity;
-        }
-
+        stepMovement(this, document.querySelector("canvas"));
         this.tickAttackWindows();
     }
 

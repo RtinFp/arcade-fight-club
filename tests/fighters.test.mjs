@@ -50,3 +50,18 @@ test("punches and combos have the same reach after either fighter crosses over",
         }
     }
 });
+
+test("fighters land on the floor and can jump again on the next press", () => {
+    game.initGameObjects();
+    const fighter = game.player_one;
+    const floor = canvas.height - game.flat_point - fighter.height;
+    for (let i = 0; i < 60; i++) fighter.stepPhysics();
+    for (let jump = 0; jump < 3; jump++) {
+        assert.equal(fighter.position.y, floor);
+        assert.ok(game.applyMovement(fighter, { jump: true }, canvas));
+        fighter.stepPhysics();
+        assert.equal(fighter.isAirborne(), true);
+        assert.equal(game.applyMovement(fighter, { jump: true }, canvas), false);
+        for (let i = 0; i < 60; i++) fighter.stepPhysics();
+    }
+});

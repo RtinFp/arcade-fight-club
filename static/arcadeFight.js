@@ -8,14 +8,11 @@ import {
     player_one,
     player_two,
     initGameObjects,
-    flat_point,
+    applyMovement,
     gameState,
-    players_velocity,
-    players_jump,
     TICK_MS,
     MAX_FRAME_MS,
     MAX_STEPS_PER_FRAME,
-    JUMP_COOLDOWN_TICKS,
 } from "./core.js";
 import { reportMatchResult } from "./results.js";
 import { initInput, playerActions, resetJumpFlag, resetActionFlags } from "./input.js";
@@ -142,33 +139,15 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        player.velocity.x = 0;
-        if (actions.left) {
-            player.velocity.x = -players_velocity;
-            player.switch_sprite("return");
-            player.facing = -1;
-        } else if (actions.right) {
-            player.velocity.x = players_velocity;
-            player.switch_sprite("run");
-            player.facing = 1;
-        } else if (!player.melee && !player.combo && player.velocity.y === 0) {
+        const jumped = applyMovement(player, actions, document.querySelector("canvas"));
+        if (actions.left) player.switch_sprite("return");
+        else if (actions.right) player.switch_sprite("run");
+        else if (!player.melee && !player.combo && player.velocity.y === 0) {
             player.switch_sprite("idle");
         }
 
-        if (actions.jump) {
-            const canvas = document.querySelector("canvas");
-            if (
-                player.canJump() &&
-                player.position.y + player.height >= canvas.height - flat_point
-            ) {
-                player.velocity.y = players_jump;
-                player.jumpCooldown = JUMP_COOLDOWN_TICKS;
-                const audio = new Audio();
-                audio.src = "./static/sfx/jump.wav";
-                audio.play();
-            }
-            resetJumpFlag(playerIndex === 0 ? "one" : "two");
-        }
+        if (jumped) new Audio("./static/sfx/jump.wav").play();
+        if (actions.jump) resetJumpFlag(playerIndex === 0 ? "one" : "two");
 
         if (actions.melee) {
             player.attack();
