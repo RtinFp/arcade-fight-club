@@ -18,6 +18,7 @@ let narrator_title;
 let tyler_title;
 let connectionAlive = true;
 let matchEnded = false;
+let bothJoined = false;
 let simTick = 0;
 let inputTick = 0;
 let previousInput = null;
@@ -315,16 +316,28 @@ export function getRoomId() {
 }
 
 export function isOnlineConnected() {
-    return connectionAlive && !!socket && !matchEnded;
+    return bothJoined && connectionAlive && !!socket && !matchEnded;
 }
 
 export function isMatchEnded() {
     return matchEnded || gameState.gameOver;
 }
 
-export function emitPauseSync(paused) {
-    if (!isOnlineConnected() || !roomId) return;
-    socket.emit("pause_sync", { room: roomId, paused });
+export function setPaused(paused) {
+    gameState.fight = !paused;
+    gameState.paused = paused;
+    clearInputs();
+    document.getElementById("ready").style.display = paused ? "flex" : "none";
+    document.getElementById("ready_title").textContent = "Paused";
+    document.getElementById("fight").textContent = "Resume";
+    if (!paused) document.getElementById("song").play();
+
+    if (isHost && isOnlineConnected()) {
+        socket.emit("pause_sync", {
+            room: roomId, paused, seq: simTick,
+            p1: packPlayer(player_one), p2: packPlayer(player_two),
+        });
+    }
 }
 
 export function emitPauseRequest() {
@@ -363,6 +376,10 @@ export function initOnline(room, role, narrator, tyler) {
     tyler_title = tyler;
     connectionAlive = true;
     matchEnded = false;
+    bothJoined = false;
+    gameState.fight = gameState.paused = gameState.gameOver = false;
+    document.getElementById("ready_title").textContent = "Waiting for opponent";
+    document.getElementById("fight").style.display = "none";
     simTick = inputTick = lastInput = receivedAt = 0;
     resetJoinerBuffer();
     clearInputs();
@@ -394,12 +411,9 @@ export function initOnline(room, role, narrator, tyler) {
         if (data) {
             applyHudNames(data.host, data.joiner);
         }
-        // Drop waiting-room snapshots so the joiner doesn't replay idle poses.
-        if (!isHost) resetJoinerBuffer();
-        gameState.fight = true;
-        gameState.gameOver = false;
-        document.getElementById("ready").style.display = "none";
-        document.getElementById("song").play();
+        bothJoined = true;
+        document.getElementById("fight").style.display = "";
+        setPaused(false);
     });
 
     socket.on("opponent_left", (data) => {
@@ -416,18 +430,7 @@ export function initOnline(room, role, narrator, tyler) {
         });
 
         socket.on("pause_request", () => {
-            if (matchEnded || gameState.gameOver || !connectionAlive) return;
-            if (gameState.fight) {
-                gameState.fight = false;
-                clearInputs();
-                document.getElementById("ready").style.display = "flex";
-                emitPauseSync(true);
-            } else {
-                gameState.fight = true;
-                document.getElementById("ready").style.display = "none";
-                document.getElementById("song").play();
-                emitPauseSync(false);
-            }
+            if (isOnlineConnected()) setPaused(gameState.fight);
         });
     } else {
         socket.on("game_state_update", (state) => {
@@ -436,7 +439,7 @@ export function initOnline(room, role, narrator, tyler) {
                 applyGameOverFromState(state);
                 return;
             }
-            pushSnapshot(state);
+            if (gameState.fight && state.seq > simTick) pushSnapshot(state);
         });
 
         window.addEventListener("blur", () => {
@@ -446,22 +449,20 @@ export function initOnline(room, role, narrator, tyler) {
         });
 
         socket.on("pause_sync", (data) => {
-            if (data.paused) {
-                gameState.fight = false;
-                clearInputs();
-                resetJoinerBuffer();
-                document.getElementById("ready").style.display = "flex";
-            } else {
-                gameState.fight = true;
-                document.getElementById("ready").style.display = "none";
-                document.getElementById("song").play();
+            if (!isOnlineConnected()) return;
+            resetJoinerBuffer();
+            if (data.p1 && data.p2) {
+                applyPose(player_one, data.p1);
+                applyPose(player_two, data.p2);
+                simTick = data.seq;
             }
+            setPaused(data.paused);
         });
     }
 }
 
 export function updateOnlineHost() {
-    if (!isHost || !connectionAlive || !socket || matchEnded) return;
+    if (!isHost || !isOnlineConnected() || gameState.paused) return;
     simTick += 1;
     if (simTick - receivedAt >= INPUT_TIMEOUT) clearRemoteInputs();
     const gameOver = player_one.health <= 0 || player_two.health <= 0;

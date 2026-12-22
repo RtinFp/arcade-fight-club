@@ -56,6 +56,7 @@ export const keys = {
 
 export const gameState = {
     fight: false,
+    paused: false,
     gameOver: false,
 };
 

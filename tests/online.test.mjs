@@ -27,6 +27,7 @@ function start(role) {
     });
     game.initGameObjects();
     online.initOnline("ring", role, "Alice", "Bobby");
+    assert.equal(online.isOnlineConnected(), false);
     handlers.both_joined({ host: "Alice", joiner: "Bobby" });
     return { handlers, sent };
 }
@@ -107,3 +108,24 @@ for (const hz of [60, 120, 144]) {
         assert.deepEqual(game.player_two.position, { x: 810, y: 504 });
     });
 }
+
+test("pause freezes the host's jump and discards old movement on resume", () => {
+    const host = start("host");
+    game.player_two.position = { x: 900, y: 245 };
+    online.updateOnlineHost();
+    host.handlers.pause_request();
+    const paused = host.sent.at(-1);
+    assert.ok(paused.paused);
+    host.handlers.pause_request();
+    const resumed = host.sent.at(-1);
+    const joiner = start("joiner");
+    playerActions.player_two.left = true;
+    joiner.handlers.pause_sync(paused);
+    online.updateOnlineJoiner(game.TICK_MS, 1);
+    assert.deepEqual(game.player_two.position, { x: 900, y: 245 });
+    assert.equal(playerActions.player_two.left, false);
+    joiner.handlers.pause_sync(resumed);
+    joiner.handlers.game_state_update({ ...paused, p2: { ...paused.p2, x: 600 }, t: 1 });
+    online.updateOnlineJoiner(game.TICK_MS, 1);
+    assert.equal(game.player_two.position.x, 900);
+});

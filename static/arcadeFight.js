@@ -15,13 +15,13 @@ import {
     MAX_STEPS_PER_FRAME,
 } from "./core.js";
 import { reportMatchResult } from "./results.js";
-import { initInput, playerActions, clearInputs, resetJumpFlag, resetActionFlags } from "./input.js";
+import { initInput, playerActions, resetJumpFlag, resetActionFlags } from "./input.js";
 import { updateAI, setBotReferences } from "./bot.js";
 import {
     initOnline,
     updateOnlineHost,
     updateOnlineJoiner,
-    emitPauseSync,
+    setPaused,
     emitPauseRequest,
     leaveMatch,
     isOnlineConnected,
@@ -59,27 +59,19 @@ document.addEventListener("DOMContentLoaded", () => {
         initOnline(window.ROOM_ID, window.PLAYER_ROLE, narrator_title, tyler_title);
     }
 
-    const fightButton = document.getElementById("fight");
-    if (fightButton) {
-        fightButton.addEventListener("click", () => {
-            if (gameMode === "online") {
-                if (!isOnlineConnected() || isMatchEnded()) return;
-                if (window.PLAYER_ROLE === "host") {
-                    gameState.fight = true;
-                    document.getElementById("ready").style.display = "none";
-                    document.getElementById("song").play();
-                    emitPauseSync(false);
-                } else {
-                    emitPauseRequest();
-                }
+    function toggleFight() {
+        if (gameState.gameOver) return;
+        if (gameMode === "online") {
+            if (!isOnlineConnected() || isMatchEnded()) return;
+            if (!isHost) {
+                emitPauseRequest();
                 return;
             }
-            gameState.fight = true;
-            gameState.gameOver = false;
-            document.getElementById("ready").style.display = "none";
-            document.getElementById("song").play();
-        });
+        }
+        setPaused(gameState.fight);
     }
+
+    document.getElementById("fight").addEventListener("click", toggleFight);
 
     const leaveClubForm = document.getElementById("leaveClubForm");
     if (leaveClubForm) {
@@ -95,32 +87,7 @@ document.addEventListener("DOMContentLoaded", () => {
     window.addEventListener("keydown", (e) => {
         if (e.key !== " " || e.repeat || gameState.gameOver) return;
         e.preventDefault();
-        if (gameMode === "online") {
-            if (!isOnlineConnected() || isMatchEnded()) return;
-            if (window.PLAYER_ROLE === "host") {
-                gameState.fight = !gameState.fight;
-                if (!gameState.fight) {
-                    clearInputs();
-                    document.getElementById("ready").style.display = "flex";
-                    emitPauseSync(true);
-                } else {
-                    document.getElementById("ready").style.display = "none";
-                    document.getElementById("song").play();
-                    emitPauseSync(false);
-                }
-            } else {
-                emitPauseRequest();
-            }
-        } else {
-            gameState.fight = !gameState.fight;
-            if (!gameState.fight) {
-                clearInputs();
-                document.getElementById("ready").style.display = "flex";
-            } else {
-                document.getElementById("ready").style.display = "none";
-                document.getElementById("song").play();
-            }
-        }
+        toggleFight();
     });
 
     // Browser close / refresh — best-effort; Club uses leaveMatch with a short delay.
@@ -202,6 +169,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function simulateTick() {
+        if (gameState.paused || gameState.gameOver) return;
         if (gameMode === "online" && isMatchEnded()) {
             return;
         }
