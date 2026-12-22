@@ -1,8 +1,13 @@
-import eventlet
-
-eventlet.monkey_patch()
-
 import os
+
+# flask run uses Werkzeug, which handles WebSockets through simple-websocket.
+# Patching Flask after the CLI has loaded it also breaks its request contexts.
+flask_cli = os.environ.get("FLASK_RUN_FROM_CLI") == "true"
+if not flask_cli:
+    import eventlet
+
+    eventlet.monkey_patch()
+
 import secrets
 import re
 import sqlite3
@@ -19,11 +24,26 @@ app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 socketio = SocketIO(
     app,
     cors_allowed_origins="*",
-    async_mode="eventlet",
+    async_mode="threading" if flask_cli else "eventlet",
     ping_timeout=30,
     ping_interval=15,
     max_http_buffer_size=10e6,
 )
+
+if flask_cli:
+    socket_app = app.wsgi_app
+
+    def serve_cli(environ, start_response):
+        response = socket_app(environ, start_response)
+        # Engine.IO returns an empty list after handling the socket itself.
+        # Tell Werkzeug the connection is over so it won't send HTTP on it.
+        if (response == [] and "werkzeug.socket" in environ
+                and environ.get("PATH_INFO") == "/socket.io/"
+                and environ.get("HTTP_UPGRADE", "").lower() == "websocket"):
+            raise ConnectionAbortedError("WebSocket closed")
+        return response
+
+    app.wsgi_app = serve_cli
 
 DATABASE = "fightClub.db"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
