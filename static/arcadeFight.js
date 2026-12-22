@@ -40,11 +40,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const p1Controls = document.querySelector(".p1_controls");
     const p2Controls = document.querySelector(".p2_controls");
     if (gameMode === "local") {
-        if (p1Controls) p1Controls.textContent = "Melee: D / Combo: S";
-        if (p2Controls) p2Controls.textContent = "Melee: K / Combo: L";
+        p1Controls.textContent = "A/F Move   W Jump   D Punch   S Combo";
+        p2Controls.textContent = "J/; Move   O Jump   K Punch   L Combo";
     } else {
-        if (p1Controls) p1Controls.textContent = "Combo: K";
-        if (p2Controls) p2Controls.textContent = "Melee: L";
+        const controls = "A/D Move   W Jump   L Punch   K Combo";
+        const joiner = gameMode === "online" && window.PLAYER_ROLE === "joiner";
+        p1Controls.textContent = joiner ? "Opponent" : controls;
+        p2Controls.textContent = joiner ? controls : gameMode === "bot" ? "CPU" : "Opponent";
     }
 
     initGameObjects();
