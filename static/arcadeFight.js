@@ -332,8 +332,6 @@ document.addEventListener("DOMContentLoaded", () => {
         // Joiner is a render client — fighters come from interpolated snapshots.
         // City still ticks at TICK_HZ; player sheets are host-authored.
         if (isJoinerOnline) {
-            updateOnlineJoiner(frameMs);
-
             accumulator += frameMs;
             let steps = 0;
             while (accumulator >= TICK_MS && steps < MAX_STEPS_PER_FRAME) {
@@ -345,6 +343,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 accumulator = 0;
             }
 
+            updateOnlineJoiner(frameMs, steps);
             renderFrame();
             return;
         }

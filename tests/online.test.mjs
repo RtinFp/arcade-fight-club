@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as game from "../static/core.js";
+import { playerActions } from "../static/input.js";
 import * as online from "../static/online.js";
 import { reportMatchResult } from "../static/results.js";
 
@@ -52,3 +53,57 @@ test("KO arrives on every tick phase before a leave and only the host posts", as
         assert.equal(posts, 0);
     }
 });
+
+test("host ignores stale inputs and stops after a stalled connection", () => {
+    const { handlers, sent } = start("host");
+    handlers.opponent_action({ seq: 4, left: true, melee: true });
+    handlers.opponent_action({ seq: 3, right: true });
+    assert.ok(playerActions.player_two.left && playerActions.player_two.melee);
+    for (let i = 0; i < 30; i++) online.updateOnlineHost();
+    assert.equal(sent.at(-1).state.ack, 4);
+    assert.equal(playerActions.player_two.left, false);
+});
+
+for (const hz of [60, 120, 144]) {
+    test(`joiner at ${hz} Hz replays turns and jumps with late updates`, () => {
+        const { handlers, sent } = start("joiner");
+        const deliver = handlers.game_state_update;
+        const base = { x: 900, y: 504, vx: 0, vy: 0, hitstun: 0, jumpCooldown: 0,
+            health: 100, power: 0, facing: -1, sprite: "idle", frame: 0 };
+        const snapshot = (seq, ack, x) => ({
+            seq, ack, heldTicks: 0, t: seq * game.TICK_MS,
+            p1: { ...base, x: 180 }, p2: { ...base, x },
+        });
+        deliver(snapshot(3, 0, 900));
+        const input = playerActions.player_two;
+        input.left = true;
+        let tick = 0;
+        for (let frame = 1; frame <= hz; frame++) {
+            const steps = Math.floor(frame * 60 / hz) - tick;
+            if (steps) {
+                tick++;
+                if (tick === 13) {
+                    input.left = false;
+                    input.right = true;
+                    input.jump = true;
+                }
+                if (tick === 19) input.right = false;
+                // Delays alternate between 100 and 150 ms. Ignore a stale pose.
+                if (tick === 10) deliver(snapshot(6, 3, 855));
+                if (tick === 16) deliver(snapshot(9, 6, 810));
+                if (tick === 19) deliver(snapshot(12, 12, 720));
+                if (tick === 20) deliver(snapshot(6, 3, 855));
+            }
+            online.updateOnlineJoiner(1000 / hz, steps);
+            const x = 900 - Math.min(tick, 12) * 15 + Math.min(6, Math.max(0, tick - 12)) * 15;
+            assert.equal(game.player_two.position.x, x);
+            if (tick === 24) assert.ok(game.player_two.position.y < 300);
+        }
+        assert.equal(sent.filter(packet => packet.action?.jump).length, 1);
+        handlers.pause_sync({ paused: true });
+        handlers.pause_sync({ paused: false });
+        deliver(snapshot(70, 60, 810));
+        online.updateOnlineJoiner(game.TICK_MS, 1);
+        assert.deepEqual(game.player_two.position, { x: 810, y: 504 });
+    });
+}
