@@ -50,13 +50,11 @@ def _emit_latest_game_state(room_id, skip_sid):
         return
     _last_state_emit[room_id] = time.monotonic()
     _pending_state_emit.pop(room_id, None)
-    # volatile: drop if the peer can't take it; never queue old snapshots.
     socketio.emit(
         "game_state_update",
         state,
         room=room_id,
         skip_sid=skip_sid,
-        volatile=True,
     )
 
 
