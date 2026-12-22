@@ -85,3 +85,17 @@ test("blur releases both directions and a quick punch fires only once", () => {
     handlers.blur();
     assert.ok(!playerActions.player_one.right && !playerActions.player_two.left);
 });
+
+test("a punch stays visible through its active window but a hit interrupts it", () => {
+    game.initGameObjects();
+    const fighter = game.player_one;
+    fighter.frames_elapsed = 24;
+    fighter.attack();
+    for (let i = 0; i < game.ATTACK_ACTIVE_TICKS; i++) {
+        fighter.animate_frames();
+        fighter.switch_sprite("run");
+        assert.equal(fighter.image, fighter.sprites.hit.image);
+    }
+    fighter.switch_sprite("getHit");
+    assert.equal(fighter.image, fighter.sprites.getHit.image);
+});

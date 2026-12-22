@@ -61,6 +61,7 @@ export const gameState = {
 
 function spriteHold(sprite) {
     if (sprite === "getHit") return 5;
+    if (sprite === "hit" || sprite === "kick") return ATTACK_ACTIVE_TICKS + 2;
     if (sprite === "run" || sprite === "return") return 10;
     return 25;
 }
@@ -177,10 +178,12 @@ export class Sprite extends Background {
 
     draw() {
         const c = document.querySelector("canvas").getContext("2d");
-        const shouldFlip =
-            this.facing === -1 &&
-            this.image !== this.sprites.run.image &&
-            this.image !== this.sprites.return.image;
+        // Run sheets include both legs on either side of the body.
+        // Center them so changing direction doesn't move the fighter.
+        const running = this.image === this.sprites.run.image || this.image === this.sprites.return.image;
+        const frameWidth = (this.image.width / this.frames_max) * this.scale;
+        const drawX = running ? this.position.x + (this.width - frameWidth) / 2 : this.position.x;
+        const shouldFlip = this.facing === -1 && !running;
 
         if (shouldFlip) {
             c.save();
@@ -201,9 +204,9 @@ export class Sprite extends Background {
             0,
             this.image.width / this.frames_max,
             this.image.height,
-            this.position.x,
+            drawX,
             this.position.y,
-            (this.image.width / this.frames_max) * this.scale,
+            frameWidth,
             this.image.height * this.scale
         );
 
@@ -329,12 +332,12 @@ export class Sprite extends Background {
 
     switch_sprite(sprite) {
         if (
-            this.image === this.sprites.hit.image &&
+            sprite !== "getHit" && this.image === this.sprites.hit.image &&
             this.frames_current < this.sprites.hit.frames_max - 1
         )
             return;
         if (
-            this.image === this.sprites.kick.image &&
+            sprite !== "getHit" && this.image === this.sprites.kick.image &&
             this.frames_current < this.sprites.kick.frames_max - 1
         )
             return;
@@ -373,6 +376,7 @@ export class Sprite extends Background {
             this.image = cfg.image;
             this.frames_max = cfg.frames_max;
             this.frames_current = 0;
+            this.frames_elapsed = 0;
             this.frames_hold = spriteHold(sprite);
         }
     }
