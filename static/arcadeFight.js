@@ -96,13 +96,6 @@ document.addEventListener("DOMContentLoaded", function startGame() {
         toggleFight();
     });
 
-    // Browser close / refresh — best-effort; Club uses leaveMatch with a short delay.
-    if (gameMode === "online") {
-        window.addEventListener("pagehide", () => {
-            leaveMatch();
-        });
-    }
-
     function processPlayer(player, actions, playerIndex) {
         // Hitstun: eat inputs until the get-hit window ends (classic FG / Souls stagger).
         if (player.inHitstun()) {

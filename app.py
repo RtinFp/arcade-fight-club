@@ -252,15 +252,14 @@ def end_match_for_peer(room_id, leaving_sid, reason="disconnect"):
         winner = room["host_username"]
         loser = room["joiner_username"]
     else:
-        delete_room(room_id)
         return
 
-    if peer_sid and winner and loser:
-        emit(
-            "opponent_left",
-            {"reason": reason, "winner": winner, "loser": loser},
-            to=peer_sid,
-        )
+    if peer_sid:
+        if reason == "leave" and winner and loser:
+            emit("opponent_left", {"reason": "leave", "winner": winner, "loser": loser}, to=peer_sid)
+        else:
+            # Only the Club button is a forfeit. A transport failure is a no contest.
+            emit("opponent_disconnected", {"reason": "disconnect"}, to=peer_sid)
 
     delete_room(room_id)
 
@@ -664,7 +663,7 @@ def handle_disconnect(reason=None):
     ).fetchall()
     db.close()
     for (room_id,) in rows:
-        end_match_for_peer(room_id, request.sid, reason=reason or "disconnect")
+        end_match_for_peer(room_id, request.sid)
         break
 
 

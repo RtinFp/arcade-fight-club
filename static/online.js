@@ -2,6 +2,7 @@ import {
     player_one,
     player_two,
     gameState,
+    clearMatchResult,
     TICK_MS,
     arenaX,
     applyMovement,
@@ -84,7 +85,7 @@ function endMatchFromPeerLeave(data) {
     connectionAlive = false;
     gameState.fight = false;
     gameState.gameOver = true;
-    clearRemoteInputs();
+    clearInputs();
 
     const ready = document.getElementById("ready");
     if (ready) ready.style.display = "none";
@@ -95,18 +96,19 @@ function endMatchFromPeerLeave(data) {
     const title = document.querySelector("#log_title");
     if (log) log.style.display = "flex";
 
-    if (winner && loser) {
+    if (data.reason === "leave" && winner && loser) {
         reportMatchResult(winner, loser);
         if (title) {
             title.innerHTML = winner + " wins!<br><span style='font-size:0.55em'>opponent left</span>";
         }
     } else if (title) {
-        title.innerHTML = "Opponent left";
+        title.textContent = "Connection lost. No score.";
     }
 }
 
 function showDisconnectMessage(msg) {
-    endMatchFromPeerLeave(null);
+    if (matchEnded || gameState.gameOver) return;
+    endMatchFromPeerLeave({});
     const title = document.querySelector("#log_title");
     if (title && msg) title.textContent = msg;
 }
@@ -377,6 +379,7 @@ export function initOnline(room, role, narrator, tyler) {
     connectionAlive = true;
     matchEnded = false;
     bothJoined = false;
+    clearMatchResult();
     gameState.fight = gameState.paused = gameState.gameOver = false;
     document.getElementById("ready_title").textContent = "Waiting for opponent";
     document.getElementById("fight").style.display = "none";
@@ -388,12 +391,13 @@ export function initOnline(room, role, narrator, tyler) {
         withCredentials: true,
         transports: ["websocket"],
         upgrade: false,
+        reconnection: false,
     });
 
     socket.on("disconnect", () => {
         if (matchEnded || gameState.gameOver) return;
         clearInputs();
-        showDisconnectMessage("Connection lost");
+        showDisconnectMessage("Connection lost. No score.");
     });
 
     socket.on("connect_error", () => {
@@ -421,7 +425,7 @@ export function initOnline(room, role, narrator, tyler) {
     });
 
     socket.on("opponent_disconnected", () => {
-        endMatchFromPeerLeave({});
+        showDisconnectMessage("Opponent disconnected. No score.");
     });
 
     if (isHost) {

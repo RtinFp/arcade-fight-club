@@ -129,3 +129,17 @@ test("pause freezes the host's jump and discards old movement on resume", () => 
     online.updateOnlineJoiner(game.TICK_MS, 1);
     assert.equal(game.player_two.position.x, 900);
 });
+
+test("neither end of a broken connection can claim a win", () => {
+    for (const role of ["host", "joiner"]) {
+        for (const event of ["disconnect", "opponent_disconnected", "opponent_left"]) {
+            const { handlers } = start(role);
+            handlers[event]({ reason: "transport close", winner: "Alice", loser: "Bobby" });
+            assert.equal(game.gameState.fight, false);
+            assert.equal(game.matchResult.winner, null);
+            assert.match(element("#log_title").textContent, /No score/);
+            handlers.both_joined({ host: "Alice", joiner: "Bobby" });
+            assert.equal(game.gameState.fight, false);
+        }
+    }
+});
