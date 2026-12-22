@@ -42,7 +42,9 @@ let nextPingDisplay = 0;
 let gameTitle;
 
 const INPUT_TIMEOUT = 30;
-const INTERP_DELAY_MS = 50;
+let frameInterval = SEND_EVERY_TICKS;
+let lastFrameTick = 0;
+let roundTripMs = null;
 const snapshotBuffer = [];
 const unconfirmed = [];
 let playbackTime = null;
@@ -143,7 +145,14 @@ function applyRemoteAction(input) {
     const ack = pendingFrames.findIndex(frame => frame.seq === input.frame);
     if (ack >= 0) {
         lastProgress = performance.now();
-        showRoundTrip(pendingFrames[ack].sentAt);
+        const sentAt = pendingFrames[ack].sentAt;
+        showRoundTrip(sentAt);
+        // Spread frames over the return trip instead of sending a burst,
+        // hitting the cap and leaving the opponent frozen until the next ack.
+        const sample = lastProgress - sentAt;
+        roundTripMs = roundTripMs === null ? sample : 0.75 * roundTripMs + 0.25 * sample;
+        const ticks = Math.ceil(roundTripMs / ((MAX_PENDING_FRAMES - 1) * TICK_MS));
+        frameInterval = Math.max(SEND_EVERY_TICKS, Math.min(9, ticks));
         pendingFrames.splice(0, ack + 1);
     }
     lastInputTime = input.sentAt;
@@ -191,7 +200,8 @@ function pushSnapshot(state) {
 // Render the opponent one update behind. Coast for at most two ticks
 // when a packet is late, and skip old frames after a longer stall.
 function sampleOpponent(dt, newest) {
-    const target = newest.t - INTERP_DELAY_MS;
+    const interval = (newest.interval ?? SEND_EVERY_TICKS) * TICK_MS;
+    const target = newest.t - interval;
     if (playbackTime === null || target - playbackTime > 100) {
         playbackTime = target;
     } else {
@@ -292,7 +302,8 @@ function stepJoiner(canvas) {
     const input = { ...actions, seq: ++inputTick, changed };
     previousInput = input;
     unconfirmed.push(input);
-    if (unconfirmed.length > 60) unconfirmed.shift();
+    // Preserve every turn and tap up to the connection stall threshold.
+    if (unconfirmed.length > STALL_MS / TICK_MS) unconfirmed.shift();
     if (changed || inputTick % HEARTBEAT_TICKS === 0) {
         emitJoinerAction(input);
     }
@@ -417,6 +428,9 @@ export function setPaused(paused) {
     stalled = false;
     document.getElementById("fight").style.display = "";
     pendingFrames.length = 0;
+    lastFrameTick = simTick;
+    frameInterval = SEND_EVERY_TICKS;
+    roundTripMs = null;
     lastInputTime = null;
     gameState.fight = !paused;
     gameState.paused = paused;
@@ -573,9 +587,10 @@ export function updateOnlineHost() {
     // joiner hasn't seen yet. Reserve room for immediate damage updates.
     const hit = lastHealth && (player_one.health !== lastHealth[0] || player_two.health !== lastHealth[1]);
     if (!gameOver) {
-        if (!hit && simTick % SEND_EVERY_TICKS !== 0) return;
+        if (!hit && simTick - lastFrameTick < frameInterval) return;
         if (pendingFrames.length >= MAX_PENDING_FRAMES + (hit ? 2 : 0)) return;
     }
+    lastFrameTick = simTick;
     lastHealth = [player_one.health, player_two.health];
     pendingFrames.push({ seq: simTick, sentAt: performance.now() });
 
@@ -589,6 +604,7 @@ export function updateOnlineHost() {
         seq: simTick,
         ack: lastInput,
         inputTime: lastInputTime,
+        interval: frameInterval,
         heldTicks: lastInput ? simTick - receivedAt - 1 : 0,
         t: simTick * TICK_MS,
         p1: packPlayer(player_one),

@@ -203,7 +203,8 @@ test("slow links skip queued poses, prioritize damage and resume with current po
     game.player_two.position.x = 333;
     online.updateOnlineHost();
     online.updateOnlineHost();
-    assert.equal(frames().at(-1).seq, 123);
+    online.updateOnlineHost();
+    assert.equal(frames().at(-1).seq, 124);
     assert.equal(frames().at(-1).p2.x, 333);
     assert.equal(frames().at(-1).inputTime, 123);
     assert.match(document.title, /\d+ ms$/);
@@ -255,4 +256,31 @@ test("a host losing contact during a knockout cannot claim an unconfirmed result
     handlers.game_state_update(sent.at(-1).state);
     assert.equal(game.matchResult.winner, null);
     assert.match(element("#log_title").textContent, /No score/);
+});
+
+test("the host spaces movement updates on an 800 ms round trip and sends hits immediately", () => {
+    const realClock = globalThis.performance;
+    let tick = 0;
+    try {
+        globalThis.performance = { now: () => tick * game.TICK_MS };
+        const { handlers, sent } = start("host");
+        const frames = new Map();
+        for (tick = 1; tick <= 300; tick++) {
+            if (frames.has(tick - 48)) {
+                handlers.opponent_action({ seq: tick, frame: tick - 48 });
+            }
+            if (tick === 300) game.player_two.health--;
+            online.updateOnlineHost();
+            const state = sent.at(-1).state;
+            if (state?.seq === tick) frames.set(tick, state);
+        }
+        const steady = [...frames.keys()].filter(t => t > 150 && t < 300);
+        assert.ok(steady.length >= 20);
+        for (let i = 1; i < steady.length; i++) {
+            assert.equal(steady[i] - steady[i - 1], 7);
+        }
+        assert.equal(frames.get(300).p2.health, 99);
+    } finally {
+        globalThis.performance = realClock;
+    }
 });
