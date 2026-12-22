@@ -143,3 +143,44 @@ test("neither end of a broken connection can claim a win", () => {
         }
     }
 });
+
+test("a joiner punch starts before the first packet and never replays on a late echo", () => {
+    const { handlers, sent } = start("joiner");
+    const fighter = game.player_two;
+    playerActions.player_two.melee = true;
+    online.updateOnlineJoiner(game.TICK_MS, 1);
+    assert.equal(fighter.image, fighter.sprites.hit.image);
+    assert.equal(sent.at(-1).action.melee, true);
+    assert.equal(game.player_one.health, 100);
+    const pose = { x: 900, y: 504, vx: 0, vy: 0, hitstun: 0, jumpCooldown: 0,
+        health: 100, power: 0, facing: -1, sprite: "idle", frame: 0 };
+    handlers.game_state_update({ seq: 3, t: 50, ack: 0, p1: pose, p2: pose });
+    online.updateOnlineJoiner(game.TICK_MS, 1);
+    assert.equal(fighter.image, fighter.sprites.hit.image);
+    online.updateOnlineJoiner(150, 9);
+    playerActions.player_two.melee = true;
+    online.updateOnlineJoiner(game.TICK_MS, 1);
+    assert.equal(fighter.image, fighter.sprites.idle.image);
+    online.updateOnlineJoiner(2000, 120);
+    handlers.game_state_update({ seq: 6, t: 100, ack: 1,
+        p1: { ...pose, health: 99 }, p2: { ...pose, sprite: "hit" } });
+    online.updateOnlineJoiner(game.TICK_MS, 1);
+    assert.equal(fighter.image, fighter.sprites.idle.image);
+    assert.equal(game.player_one.health, 99);
+});
+
+test("the joiner predicts charged combos and respects stun and cooldowns", () => {
+    for (const [extra, expected] of [
+        [{}, "kick"], [{ power: 90 }, "idle"], [{ specialCooldown: 10 }, "idle"],
+        [{ hitstun: 10, sprite: "getHit" }, "getHit"],
+    ]) {
+        const { handlers } = start("joiner");
+        const pose = { x: 900, y: 504, vx: 0, vy: 0, hitstun: 0, jumpCooldown: 0,
+            health: 100, power: 100, facing: -1, sprite: "idle", frame: 0, ...extra };
+        handlers.game_state_update({ seq: 3, t: 50, ack: 0, p1: pose, p2: pose });
+        playerActions.player_two.special = true;
+        online.updateOnlineJoiner(game.TICK_MS, 1);
+        assert.equal(game.player_two.image, game.player_two.sprites[expected].image);
+        assert.equal(game.player_two.power_c, pose.power);
+    }
+});

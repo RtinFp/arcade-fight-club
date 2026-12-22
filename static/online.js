@@ -4,6 +4,7 @@ import {
     gameState,
     clearMatchResult,
     TICK_MS,
+    ATTACK_ACTIVE_TICKS,
     arenaX,
     applyMovement,
     stepMovement,
@@ -33,6 +34,7 @@ const unconfirmed = [];
 let playbackTime = null;
 let lastReconcileSeq = -1;
 let prediction = null;
+let localSwing = null;
 let correctionX = 0;
 let correctionY = 0;
 
@@ -135,6 +137,10 @@ function packPlayer(player) {
         vy: round1(player.velocity.y),
         hitstun: player.hitstunTicks,
         jumpCooldown: player.jumpCooldown,
+        meleeCooldown: player.meleeCooldown,
+        specialCooldown: player.specialCooldown,
+        meleeTicks: player.meleeTicks,
+        comboTicks: player.comboTicks,
         health: player.health,
         power: player.power_c,
         facing: player.facing,
@@ -192,27 +198,39 @@ function applyPose(player, pose) {
 }
 
 function predictStep(input, canvas) {
-    if (prediction.hitstun > 0) {
-        prediction.hitstun--;
+    let swing = null;
+    if (prediction.inHitstun()) {
         prediction.velocity.x = 0;
     } else {
         applyMovement(prediction, input, canvas);
+        if (input.melee && prediction.attack()) swing = "hit";
+        else if (input.special && prediction.power_c >= 100 && prediction.power()) swing = "kick";
     }
     stepMovement(prediction, canvas);
+    prediction.tickAttackWindows();
+    return swing;
 }
 
 function reconcile(state, canvas) {
     const pose = state.p2;
     const wasPredicting = prediction !== null;
-    prediction = {
+    // Share the fighter's rules and sprite sheets, but replay into a separate
+    // position, velocity and attack state. Only the host can deal damage.
+    prediction = Object.assign(Object.create(player_two), {
         position: { x: pose.x, y: pose.y },
         velocity: { x: pose.vx, y: pose.vy },
         facing: pose.facing,
-        width: player_two.width,
-        height: player_two.height,
         jumpCooldown: pose.jumpCooldown,
-        hitstun: pose.hitstun,
-    };
+        hitstunTicks: pose.hitstun,
+        power_c: pose.power,
+        meleeCooldown: pose.meleeCooldown ?? 0,
+        specialCooldown: pose.specialCooldown ?? 0,
+        melee: pose.meleeTicks > 0,
+        combo: pose.comboTicks > 0,
+        meleeTicks: pose.meleeTicks ?? 0,
+        comboTicks: pose.comboTicks ?? 0,
+    });
+    if (pose.hitstun) localSwing = null;
 
     // The host continues walking between input packets. Skip those held
     // ticks too, but never skip a turn or jump it hasn't seen yet.
@@ -248,7 +266,10 @@ function stepJoiner(canvas) {
         emitJoinerAction(input);
     }
     actions.jump = actions.melee = actions.special = false;
-    if (prediction) predictStep(input, canvas);
+    // Play a tap once, never again when replaying inputs or seeing its echo.
+    if (localSwing && --localSwing.ticks <= 0) localSwing = null;
+    const swing = predictStep(input, canvas);
+    if (swing) localSwing = { sprite: swing, ticks: ATTACK_ACTIVE_TICKS + 2 };
 }
 
 function drawPrediction(pose, dt, canvas) {
@@ -261,7 +282,11 @@ function drawPrediction(pose, dt, canvas) {
     player_two.position.y = Math.min(prediction.position.y + correctionY,
         canvas.height - flat_point - player_two.height);
     player_two.facing = prediction.facing;
-    if (["hit", "kick", "getHit"].includes(pose.sprite)) return;
+    if (localSwing) {
+        player_two.applyRemoteVisual(localSwing.sprite, 0);
+        return;
+    }
+    if (pose.sprite === "getHit" && prediction.inHitstun()) return;
     const { x, y } = prediction.velocity;
     const sprite = y < 0 ? "jump" : x < 0 ? "return" : x > 0 ? "run" : "idle";
     player_two.applyRemoteVisual(sprite, pose.frame);
@@ -299,6 +324,7 @@ function resetJoinerBuffer() {
     playbackTime = null;
     unconfirmed.length = 0;
     prediction = null;
+    localSwing = null;
     previousInput = null;
     correctionX = correctionY = 0;
     lastReconcileSeq = -1;
@@ -454,11 +480,13 @@ export function initOnline(room, role, narrator, tyler) {
 
         socket.on("pause_sync", (data) => {
             if (!isOnlineConnected()) return;
-            resetJoinerBuffer();
+            // The first host sync can arrive after the joiner's first tap.
+            if (data.paused || gameState.paused) resetJoinerBuffer();
             if (data.p1 && data.p2) {
                 applyPose(player_one, data.p1);
                 applyPose(player_two, data.p2);
                 simTick = data.seq;
+                if (!data.paused) pushSnapshot({ ...data, t: simTick * TICK_MS, ack: 0 });
             }
             setPaused(data.paused);
         });
@@ -497,12 +525,15 @@ export function updateOnlineHost() {
 export function updateOnlineJoiner(frameMs, steps) {
     if (isHost || matchEnded || !gameState.fight) return;
     const canvas = document.querySelector("canvas");
+    if (!snapshotBuffer.length) {
+        snapshotBuffer.push({ seq: simTick, t: simTick * TICK_MS, ack: 0,
+            p1: packPlayer(player_one), p2: packPlayer(player_two) });
+    }
     const newest = snapshotBuffer.at(-1);
-    if (newest && newest.seq !== lastReconcileSeq) {
+    if (newest.seq !== lastReconcileSeq) {
         reconcile(newest, canvas);
     }
     for (let i = 0; i < steps; i++) stepJoiner(canvas);
-    if (!newest) return;
 
     const opponent = { ...sampleOpponent(frameMs, newest) };
     opponent.y = Math.min(opponent.y, canvas.height - flat_point - player_one.height);
