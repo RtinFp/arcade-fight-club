@@ -64,6 +64,15 @@
           <h4 class="p2_controls">Combo: L</h4>
         </div>
       </div>
+      {% if game_mode == "online" %}
+      <div id="net-stats" class="{{ 'host' if player_role == 'host' else 'joiner' }}" hidden>
+        <span class="net-role">{{ 'HOST' if player_role == 'host' else 'JOINER' }}</span>
+        <span class="net-signal" aria-hidden="true"></span>
+        <span>PING <b id="net-ping"></b></span>
+        <span>JITTER <b id="net-jitter"></b></span>
+        <span>FPS <b id="net-fps"></b></span>
+      </div>
+      {% endif %}
       <div id="ready">
         <h2 id="ready_title">Ready?</h2>
         <br />

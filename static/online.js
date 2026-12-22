@@ -38,7 +38,11 @@ const MAX_PENDING_FRAMES = 8;
 const pendingFrames = [];
 let lastHealth = null;
 let lastInputTime = null;
-let nextPingDisplay = 0;
+let previousSentAt;
+let previousSample;
+let jitterMs;
+let statsStart;
+let renderedFrames;
 let gameTitle;
 
 const INPUT_TIMEOUT = 30;
@@ -99,6 +103,7 @@ function endMatchFromPeerLeave(data) {
         connectionAlive = false;
         return;
     }
+    resetStats();
     matchEnded = true;
     connectionAlive = false;
     gameState.fight = false;
@@ -131,12 +136,44 @@ function showDisconnectMessage(msg) {
     if (title && msg) title.textContent = msg;
 }
 
-// Measure the trip through the relay and the other browser on one clock.
-function showRoundTrip(sentAt) {
-    const now = performance.now();
-    if (!Number.isFinite(sentAt) || now < nextPingDisplay || sentAt > now) return;
-    document.title = gameTitle + " | " + Math.round(now - sentAt) + " ms";
-    nextPingDisplay = now + 1000;
+function resetStats() {
+    document.getElementById("net-stats").hidden = true;
+    document.title = gameTitle;
+    roundTripMs = previousSentAt = previousSample = jitterMs = null;
+    renderedFrames = 0;
+    statsStart = performance.now();
+}
+
+// One clock measures the whole trip through the relay and the other browser.
+// Several host frames can acknowledge the same input. Count it only once.
+function measureRoundTrip(sentAt, now) {
+    if (!Number.isFinite(sentAt) || sentAt > now) return;
+    if (previousSentAt !== null && sentAt <= previousSentAt) return;
+    const sample = now - sentAt;
+    if (previousSample !== null) {
+        const delta = Math.abs(sample - previousSample);
+        jitterMs = jitterMs === null ? delta : 0.75 * jitterMs + 0.25 * delta;
+    }
+    roundTripMs = roundTripMs === null ? sample : 0.75 * roundTripMs + 0.25 * sample;
+    if (previousSample === null) document.title = gameTitle + " | " + Math.round(roundTripMs) + " ms";
+    previousSentAt = sentAt;
+    previousSample = sample;
+}
+
+function updateStats(now) {
+    renderedFrames++;
+    const elapsed = now - statsStart;
+    if (elapsed < 1000 || roundTripMs === null) return;
+    const ping = Math.round(roundTripMs);
+    const stats = document.getElementById("net-stats");
+    stats.dataset.signal = ping < 100 ? "good" : ping < 200 ? "fair" : "poor";
+    document.getElementById("net-ping").textContent = ping + "ms";
+    document.getElementById("net-jitter").textContent = jitterMs === null ? "--" : Math.round(jitterMs) + "ms";
+    document.getElementById("net-fps").textContent = Math.round(renderedFrames * 1000 / elapsed);
+    document.title = gameTitle + " | " + ping + " ms";
+    stats.hidden = false;
+    statsStart = now;
+    renderedFrames = 0;
 }
 
 function applyRemoteAction(input) {
@@ -146,11 +183,9 @@ function applyRemoteAction(input) {
     if (ack >= 0) {
         lastProgress = performance.now();
         const sentAt = pendingFrames[ack].sentAt;
-        showRoundTrip(sentAt);
+        measureRoundTrip(sentAt, lastProgress);
         // Spread frames over the return trip instead of sending a burst,
         // hitting the cap and leaving the opponent frozen until the next ack.
-        const sample = lastProgress - sentAt;
-        roundTripMs = roundTripMs === null ? sample : 0.75 * roundTripMs + 0.25 * sample;
         const ticks = Math.ceil(roundTripMs / ((MAX_PENDING_FRAMES - 1) * TICK_MS));
         frameInterval = Math.max(SEND_EVERY_TICKS, Math.min(9, ticks));
         pendingFrames.splice(0, ack + 1);
@@ -192,7 +227,7 @@ function pushSnapshot(state) {
     if (!Number.isSafeInteger(state.seq) || !Number.isFinite(state.t)) return;
     if (snapshotBuffer.length && state.seq <= snapshotBuffer.at(-1).seq) return;
     lastProgress = performance.now();
-    showRoundTrip(state.inputTime);
+    measureRoundTrip(state.inputTime, lastProgress);
     snapshotBuffer.push(state);
     if (snapshotBuffer.length > 8) snapshotBuffer.shift();
 }
@@ -344,6 +379,7 @@ function applyGameOverFromState(state) {
 
     gameState.fight = false;
     gameState.gameOver = true;
+    resetStats();
     matchEnded = true;
     applyPose(player_one, state.p1);
     applyPose(player_two, state.p2);
@@ -408,6 +444,7 @@ export function canAdvanceOnline(now = performance.now()) {
     const waiting = silence >= STALL_MS;
     if (stalled !== waiting) {
         stalled = waiting;
+        resetStats();
         clearInputs();
         previousInput = null;
         document.getElementById("ready").style.display = stalled ? "flex" : "none";
@@ -419,7 +456,9 @@ export function canAdvanceOnline(now = performance.now()) {
         emitJoinerAction({ seq: ++inputTick, left: false, right: false });
         nextRetry = now + 250;
     }
-    return !stalled && !waitingForResult;
+    if (stalled || waitingForResult) return false;
+    updateStats(now);
+    return true;
 }
 
 export function setPaused(paused) {
@@ -430,7 +469,7 @@ export function setPaused(paused) {
     pendingFrames.length = 0;
     lastFrameTick = simTick;
     frameInterval = SEND_EVERY_TICKS;
-    roundTripMs = null;
+    if (bothJoined) resetStats();
     lastInputTime = null;
     gameState.fight = !paused;
     gameState.paused = paused;
@@ -480,7 +519,7 @@ export function leaveMatch(onDone) {
 
 export function initOnline(room, role, narrator, tyler) {
     gameTitle = document.title?.split(" | ")[0] || "Arcade Fight Club!";
-    nextPingDisplay = 0;
+    resetStats();
     lastHealth = null;
     roomId = room;
     isHost = role === "host";

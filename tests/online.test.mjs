@@ -8,7 +8,7 @@ import { reportMatchResult } from "../static/results.js";
 const canvas = { width: 1920, height: 960 };
 const nodes = new Map();
 function element(id) {
-    if (!nodes.has(id)) nodes.set(id, { style: {}, play() {} });
+    if (!nodes.has(id)) nodes.set(id, { style: {}, dataset: {}, play() {} });
     return nodes.get(id);
 }
 globalThis.document = {
@@ -282,5 +282,43 @@ test("the host spaces movement updates on an 800 ms round trip and sends hits im
         assert.equal(frames.get(300).p2.health, 99);
     } finally {
         globalThis.performance = realClock;
+    }
+});
+
+test("online stats count distinct round trips and clear on pause, stall and disconnect", () => {
+    const clock = globalThis.performance;
+    let now = 0;
+    try {
+        globalThis.performance = { now: () => now };
+        const { handlers } = start("joiner");
+        const stats = element("#net-stats");
+        assert.equal(stats.hidden, true);
+        const reply = (seq, sent, arrival) => {
+            now = arrival;
+            handlers.game_state_update({ seq, t: seq * game.TICK_MS, inputTime: sent });
+        };
+        reply(3, 10, 50);
+        reply(6, 10, 100);
+        reply(9, 110, 170);
+        for (let i = 1; i <= 60; i++) online.canAdvanceOnline(i * 1000 / 60);
+        assert.equal(stats.hidden, false);
+        assert.equal(stats.dataset.signal, "good");
+        assert.equal(element("#net-ping").textContent, "45ms");
+        assert.equal(element("#net-jitter").textContent, "20ms");
+        assert.equal(element("#net-fps").textContent, 60);
+        handlers.pause_sync({ paused: true });
+        assert.equal(stats.hidden, true);
+        handlers.pause_sync({ paused: false });
+        reply(15, 200, 500);
+        online.canAdvanceOnline(1200);
+        assert.equal(stats.dataset.signal, "poor");
+        assert.equal(element("#net-jitter").textContent, "--");
+        online.canAdvanceOnline(2100);
+        assert.equal(stats.hidden, true);
+        handlers.disconnect();
+        assert.equal(stats.hidden, true);
+        assert.doesNotMatch(document.title, / ms$/);
+    } finally {
+        globalThis.performance = clock;
     }
 });
