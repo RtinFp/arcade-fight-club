@@ -3,6 +3,7 @@ import eventlet
 eventlet.monkey_patch()
 
 import os
+import secrets
 import re
 import sqlite3
 import json
@@ -14,7 +15,7 @@ from flask_socketio import SocketIO, join_room, emit
 from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-only-change-me")
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 socketio = SocketIO(
     app,
     cors_allowed_origins="*",
@@ -620,4 +621,14 @@ def handle_disconnect(reason=None):
 
 
 if __name__ == "__main__":
-    socketio.run(app, debug=True, host="0.0.0.0", port=5000)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Run Arcade Fight Club")
+    parser.add_argument("--lan", action="store_true", help="allow a second PC on your network")
+    args = parser.parse_args()
+    host = "0.0.0.0" if args.lan else "127.0.0.1"
+    print("Arcade Fight Club    http://127.0.0.1:5000", flush=True)
+    if args.lan:
+        print("LAN enabled. Use this computer's network address and port 5000 on the other PC.", flush=True)
+    print("Press Ctrl+C to stop the game server.", flush=True)
+    socketio.run(app, debug=False, host=host, port=5000, use_reloader=False)
