@@ -22,6 +22,7 @@ function start(role) {
     const sent = [];
     globalThis.window = { addEventListener: (name, fn) => handlers[name] = fn };
     globalThis.io = () => ({
+        disconnect: () => handlers.disconnect(),
         on: (name, fn) => handlers[name] = fn,
         emit: (name, data) => sent.push({ name, ...data }),
     });
@@ -44,6 +45,11 @@ test("KO arrives on every tick phase before a leave and only the host posts", as
         const results = host.sent.filter(packet => packet.state?.gameOver);
         assert.equal(results.length, 1);
         assert.equal(results[0].state.seq, tick);
+        assert.equal(game.matchResult.winner, null);
+        assert.equal(online.canAdvanceOnline(), false);
+        host.handlers.game_state_update(results[0].state);
+        assert.equal(game.matchResult.winner, "Alice");
+        assert.equal(posts, 1);
         const joiner = start("joiner");
         joiner.handlers.game_state_update(results[0].state);
         joiner.handlers.opponent_left({ winner: "Bobby", loser: "Alice" });
@@ -51,7 +57,7 @@ test("KO arrives on every tick phase before a leave and only the host posts", as
         assert.equal(game.player_two.health, 0);
         assert.equal(game.gameState.gameOver, true);
         await reportMatchResult("Alice", "Bobby");
-        assert.equal(posts, 0);
+        assert.equal(posts, 1);
     }
 });
 
@@ -215,4 +221,38 @@ test("joiner acknowledges the most recent snapshot and sends taps between heartb
     assert.equal(sent.at(-1).action.seq, 2);
     assert.equal(sent.at(-1).action.melee, true);
     assert.ok(Number.isFinite(sent.at(-1).action.sentAt));
+});
+
+test("a silent connection freezes both roles, recovers on new data or ends without scoring", () => {
+    const host = start("host");
+    for (let i = 0; i < 3; i++) online.updateOnlineHost();
+    const frame = host.sent.at(-1).state;
+    assert.equal(online.canAdvanceOnline(performance.now() + 1600), false);
+    assert.match(element("#ready_title").textContent, /Waiting for connection/);
+    host.handlers.opponent_action({ seq: 6, frame: frame.seq });
+    assert.equal(online.canAdvanceOnline(), true);
+    assert.equal(element("#ready").style.display, "none");
+    assert.equal(online.canAdvanceOnline(performance.now() + 6100), false);
+    assert.equal(game.matchResult.winner, null);
+    assert.equal(game.gameState.gameOver, true);
+
+    const joiner = start("joiner");
+    assert.equal(online.canAdvanceOnline(performance.now() + 1600), false);
+    assert.equal(joiner.sent.at(-1).action.left, false);
+    joiner.handlers.game_state_update(frame);
+    assert.equal(online.canAdvanceOnline(), true);
+    joiner.handlers.pause_sync({ paused: true });
+    assert.equal(online.canAdvanceOnline(performance.now() + 30000), true);
+    assert.equal(game.gameState.gameOver, false);
+});
+
+test("a host losing contact during a knockout cannot claim an unconfirmed result", () => {
+    const { handlers, sent } = start("host");
+    game.player_two.health = 0;
+    online.updateOnlineHost();
+    assert.equal(game.gameState.fight, false);
+    handlers.disconnect();
+    handlers.game_state_update(sent.at(-1).state);
+    assert.equal(game.matchResult.winner, null);
+    assert.match(element("#log_title").textContent, /No score/);
 });

@@ -72,6 +72,9 @@ class MatchTest(unittest.TestCase):
         for seq in (1, 2, 3):
             state = {"seq": seq, "gameOver": seq == 3}
             host.emit("game_state", {"room": "ring", "state": state})
+        confirmation, = host.get_received()
+        self.assertEqual(confirmation["name"], "game_state_update")
+        self.assertEqual(confirmation["args"], [state])
         host.disconnect()
         events = joiner.get_received()
         self.assertEqual([e["args"][0]["seq"] for e in events], [1, 2, 3])

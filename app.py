@@ -563,9 +563,12 @@ def handle_game_state(data):
     if not players or request.sid != players[0] or not isinstance(state, dict):
         return
 
-    emit("game_state_update", state, to=players[1])
     if state.get("gameOver"):
+        # Both screens use the same accepted result. Close the room before
+        # either client can leave and trigger a second outcome.
         delete_room(room_id)
+        emit("game_state_update", state, to=players[0])
+    emit("game_state_update", state, to=players[1])
 
 
 @socketio.on("pause_request")

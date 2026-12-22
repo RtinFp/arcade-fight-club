@@ -20,6 +20,7 @@ import { updateAI, setBotReferences } from "./bot.js";
 import {
     initOnline,
     updateOnlineHost,
+    canAdvanceOnline,
     updateOnlineJoiner,
     setPaused,
     emitPauseRequest,
@@ -212,20 +213,18 @@ document.addEventListener("DOMContentLoaded", function startGame() {
                 applyHeavyConnect(player_two, player_one);
             }
 
-            if (player_one.health <= 0 || player_two.health <= 0) {
-                if (!gameState.gameOver) {
-                    gameState.gameOver = true;
-                    gameState.fight = false;
-                    const p1Name = window.PLAYER_ONE_NAME || narrator_title;
-                    const p2Name = window.PLAYER_TWO_NAME || tyler_title;
-                    const winner = player_one.health <= 0 ? p2Name : p1Name;
-                    document.querySelector("#log").style.display = "flex";
-                    document.querySelector("#log_title").innerHTML = winner + " wins!";
-                    if (winner === p1Name) {
-                        reportMatchResult(p1Name, p2Name);
-                    } else {
-                        reportMatchResult(p2Name, p1Name);
-                    }
+            if (gameMode !== "online" && (player_one.health <= 0 || player_two.health <= 0)) {
+                gameState.gameOver = true;
+                gameState.fight = false;
+                const p1Name = window.PLAYER_ONE_NAME || narrator_title;
+                const p2Name = window.PLAYER_TWO_NAME || tyler_title;
+                const winner = player_one.health <= 0 ? p2Name : p1Name;
+                document.querySelector("#log").style.display = "flex";
+                document.querySelector("#log_title").innerHTML = winner + " wins!";
+                if (winner === p1Name) {
+                    reportMatchResult(p1Name, p2Name);
+                } else {
+                    reportMatchResult(p2Name, p1Name);
                 }
             }
         }
@@ -283,6 +282,11 @@ document.addEventListener("DOMContentLoaded", function startGame() {
         const isJoinerOnline = gameMode === "online" && window.PLAYER_ROLE !== "host";
         const frameMs = Math.min(MAX_FRAME_MS, Math.max(0, now - lastTime));
         lastTime = now;
+
+        if (gameMode === "online" && !canAdvanceOnline()) {
+            accumulator = 0;
+            return;
+        }
 
         // Joiner is a render client — fighters come from interpolated snapshots.
         // City still ticks at TICK_HZ; player sheets are host-authored.

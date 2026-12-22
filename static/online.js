@@ -21,6 +21,12 @@ let tyler_title;
 let connectionAlive = true;
 let matchEnded = false;
 let bothJoined = false;
+let waitingForResult = false;
+let stalled = false;
+let lastProgress = 0;
+let nextRetry = 0;
+const STALL_MS = 1500;
+const DISCONNECT_MS = 6000;
 let simTick = 0;
 let inputTick = 0;
 let previousInput = null;
@@ -136,6 +142,7 @@ function applyRemoteAction(input) {
     if (!Number.isSafeInteger(input.seq) || input.seq <= lastInput) return;
     const ack = pendingFrames.findIndex(frame => frame.seq === input.frame);
     if (ack >= 0) {
+        lastProgress = performance.now();
         showRoundTrip(pendingFrames[ack].sentAt);
         pendingFrames.splice(0, ack + 1);
     }
@@ -175,6 +182,7 @@ function packPlayer(player) {
 function pushSnapshot(state) {
     if (!Number.isSafeInteger(state.seq) || !Number.isFinite(state.t)) return;
     if (snapshotBuffer.length && state.seq <= snapshotBuffer.at(-1).seq) return;
+    lastProgress = performance.now();
     showRoundTrip(state.inputTime);
     snapshotBuffer.push(state);
     if (snapshotBuffer.length > 8) snapshotBuffer.shift();
@@ -335,10 +343,9 @@ function applyGameOverFromState(state) {
     const p1Name = window.PLAYER_ONE_NAME || narrator_title;
     const p2Name = window.PLAYER_TWO_NAME || tyler_title;
     if (state.winner === p1Name) {
-        // Host already posted the score from the sim tick.
-        reportMatchResult(p1Name, p2Name, { record: false });
+        reportMatchResult(p1Name, p2Name, { record: isHost });
     } else {
-        reportMatchResult(p2Name, p1Name, { record: false });
+        reportMatchResult(p2Name, p1Name, { record: isHost });
     }
 }
 
@@ -374,10 +381,41 @@ export function isOnlineConnected() {
 }
 
 export function isMatchEnded() {
-    return matchEnded || gameState.gameOver;
+    return matchEnded || waitingForResult || gameState.gameOver;
+}
+
+// WebSocket disconnect detection can take tens of seconds. Stop the clock
+// earlier if snapshots (or the joiner's acknowledgements) stop arriving.
+export function canAdvanceOnline(now = performance.now()) {
+    if (!isOnlineConnected() || gameState.paused) return true;
+    const silence = now - lastProgress;
+    if (silence >= DISCONNECT_MS) {
+        showDisconnectMessage("Connection lost. No score.");
+        socket.disconnect();
+        return false;
+    }
+    const waiting = silence >= STALL_MS;
+    if (stalled !== waiting) {
+        stalled = waiting;
+        clearInputs();
+        previousInput = null;
+        document.getElementById("ready").style.display = stalled ? "flex" : "none";
+        document.getElementById("ready_title").textContent = "Waiting for connection";
+        document.getElementById("fight").style.display = stalled ? "none" : "";
+    }
+    if (stalled && !isHost && now >= nextRetry) {
+        // Let a recovered host drain its outstanding frames even while frozen.
+        emitJoinerAction({ seq: ++inputTick, left: false, right: false });
+        nextRetry = now + 250;
+    }
+    return !stalled && !waitingForResult;
 }
 
 export function setPaused(paused) {
+    if (waitingForResult || matchEnded) return;
+    lastProgress = performance.now();
+    stalled = false;
+    document.getElementById("fight").style.display = "";
     pendingFrames.length = 0;
     lastInputTime = null;
     gameState.fight = !paused;
@@ -417,7 +455,8 @@ export function leaveMatch(onDone) {
     };
 
     if (socket && roomId && connectionAlive) {
-        socket.emit("leave_match", { room: roomId });
+        if (stalled || waitingForResult) socket.disconnect();
+        else socket.emit("leave_match", { room: roomId });
         // Give the leave packet a moment to flush before unload.
         setTimeout(finish, 200);
     } else {
@@ -435,7 +474,8 @@ export function initOnline(room, role, narrator, tyler) {
     tyler_title = tyler;
     connectionAlive = true;
     matchEnded = false;
-    bothJoined = false;
+    bothJoined = stalled = waitingForResult = false;
+    nextRetry = 0;
     clearMatchResult();
     gameState.fight = gameState.paused = gameState.gameOver = false;
     document.getElementById("ready_title").textContent = "Waiting for opponent";
@@ -485,6 +525,15 @@ export function initOnline(room, role, narrator, tyler) {
         showDisconnectMessage("Opponent disconnected. No score.");
     });
 
+    socket.on("game_state_update", (state) => {
+        if (matchEnded) return;
+        if (state.gameOver) {
+            if (!isHost || waitingForResult) applyGameOverFromState(state);
+        } else if (!isHost && gameState.fight && state.seq > simTick) {
+            pushSnapshot(state);
+        }
+    });
+
     if (isHost) {
         socket.on("opponent_action", (actionData) => {
             applyRemoteAction(actionData);
@@ -494,15 +543,6 @@ export function initOnline(room, role, narrator, tyler) {
             if (isOnlineConnected()) setPaused(gameState.fight);
         });
     } else {
-        socket.on("game_state_update", (state) => {
-            if (matchEnded) return;
-            if (state.gameOver) {
-                applyGameOverFromState(state);
-                return;
-            }
-            if (gameState.fight && state.seq > simTick) pushSnapshot(state);
-        });
-
         window.addEventListener("blur", () => {
             if (!gameState.fight || matchEnded) return;
             clearInputs();
@@ -525,7 +565,7 @@ export function initOnline(room, role, narrator, tyler) {
 }
 
 export function updateOnlineHost() {
-    if (!isHost || !isOnlineConnected() || gameState.paused) return;
+    if (!isHost || !isOnlineConnected() || gameState.paused || waitingForResult) return;
     simTick += 1;
     if (simTick - receivedAt >= INPUT_TIMEOUT) clearRemoteInputs();
     const gameOver = player_one.health <= 0 || player_two.health <= 0;
@@ -557,9 +597,13 @@ export function updateOnlineHost() {
         gameOver,
         winner,
     };
+    // A disconnected host must not post a win for a room the relay closed.
+    if (gameOver) {
+        waitingForResult = true;
+        gameState.fight = false;
+        lastProgress = performance.now();
+    }
     socket.emit("game_state", { room: roomId, state });
-
-    if (gameOver) matchEnded = true;
 }
 
 export function updateOnlineJoiner(frameMs, steps) {
