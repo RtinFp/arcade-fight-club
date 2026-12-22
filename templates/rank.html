@@ -10,9 +10,12 @@
       href="{{ url_for('static', filename='styles/crt.css') }}"
     />
     <link rel="icon" type="image/x-icon" href="./static/img/favicon.png" />
+    <link rel="stylesheet" href="./static/styles/fonts.css" />
+    <link rel="stylesheet" href="./static/styles/phone.css" />
     <title>ARCADE FIGHT CLUB FIGHTERS!</title>
   </head>
   <body>
+    {% include "phoneNotice.html" %}
     <section id="container">
       <img src="./static/img/title2.png" alt="FIGHT CLUB FIGHTERS" />
 

@@ -5,7 +5,7 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, user-scalable=no"
+      content="width=device-width, initial-scale=1.0"
     />
     <link rel="stylesheet" href="./static/styles/fonts.css" />
     <link rel="stylesheet" href="./static/styles/indexStyle.css" />
@@ -15,9 +15,11 @@
       href="{{ url_for('static', filename='styles/crt.css') }}"
     />
     <link rel="icon" type="image/x-icon" href="./static/img/favicon.png" />
+    <link rel="stylesheet" href="./static/styles/phone.css" />
     <title>ARCADE FIGHT-CLUB</title>
   </head>
   <body>
+    {% include "phoneNotice.html" %}
     <div id="stars"></div>
     <div class="bg-overlay"></div>
     <main class="game-main">
@@ -664,7 +666,11 @@
           audioBtn.classList.add("audio-off");
         });
       }
-      playMusic();
+      if (!document.querySelector(".phone-notice").offsetHeight) playMusic();
+      else {
+        musicPlaying = false;
+        audioBtn.textContent = "🔇";
+      }
 
       audioBtn.addEventListener("click", () => {
         if (musicPlaying) {

@@ -30,7 +30,13 @@ import {
 
 let gameMode, narrator_title, tyler_title;
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", function startGame() {
+    // A direct match link should not join a room behind the phone notice.
+    if (document.querySelector(".phone-notice")?.offsetHeight) {
+        window.addEventListener("resize", startGame, { once: true });
+        return;
+    }
+
     gameMode = window.GAME_MODE || "local";
     narrator_title =
         window.PLAYER_ONE_NAME || document.querySelector(".narrator_title").innerHTML;
