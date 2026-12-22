@@ -15,7 +15,7 @@ import {
     MAX_STEPS_PER_FRAME,
 } from "./core.js";
 import { reportMatchResult } from "./results.js";
-import { initInput, playerActions, resetJumpFlag, resetActionFlags } from "./input.js";
+import { initInput, playerActions, clearInputs, resetJumpFlag, resetActionFlags } from "./input.js";
 import { updateAI, setBotReferences } from "./bot.js";
 import {
     initOnline,
@@ -91,16 +91,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     window.addEventListener("keydown", (e) => {
-        if (e.key !== " ") return;
+        if (e.key !== " " || e.repeat || gameState.gameOver) return;
         e.preventDefault();
         if (gameMode === "online") {
             if (!isOnlineConnected() || isMatchEnded()) return;
             if (window.PLAYER_ROLE === "host") {
                 gameState.fight = !gameState.fight;
                 if (!gameState.fight) {
-                    playerActions.player_two.jump = false;
-                    playerActions.player_two.melee = false;
-                    playerActions.player_two.special = false;
+                    clearInputs();
                     document.getElementById("ready").style.display = "flex";
                     emitPauseSync(true);
                 } else {
@@ -113,8 +111,10 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         } else {
             gameState.fight = !gameState.fight;
-            if (!gameState.fight) document.getElementById("ready").style.display = "flex";
-            else {
+            if (!gameState.fight) {
+                clearInputs();
+                document.getElementById("ready").style.display = "flex";
+            } else {
                 document.getElementById("ready").style.display = "none";
                 document.getElementById("song").play();
             }

@@ -11,7 +11,7 @@ import {
     JUMP_COOLDOWN_TICKS,
 } from "./core.js";
 import { reportMatchResult } from "./results.js";
-import { playerActions } from "./input.js";
+import { clearInputs, playerActions } from "./input.js";
 import { ACTIONS, STANDARD_MAPPING } from "./inputMapping.js";
 
 let socket = null;
@@ -584,10 +584,7 @@ export function initOnline(room, role, narrator, tyler) {
             if (matchEnded || gameState.gameOver || !connectionAlive) return;
             if (gameState.fight) {
                 gameState.fight = false;
-                // Drop unconsumed one-shots so resume doesn't surprise-jump/attack.
-                playerActions.player_two.jump = false;
-                playerActions.player_two.melee = false;
-                playerActions.player_two.special = false;
+                clearInputs();
                 document.getElementById("ready").style.display = "flex";
                 emitPauseSync(true);
             } else {
@@ -615,6 +612,7 @@ export function initOnline(room, role, narrator, tyler) {
             if (!connectionAlive) return;
             if (!gameState.fight || gameState.gameOver) return;
 
+            if (e.repeat) return;
             if (action === ACTIONS.LEFT) joinerHeld.left = true;
             if (action === ACTIONS.RIGHT) joinerHeld.right = true;
             if (action === ACTIONS.JUMP) tryPredictJump();
@@ -644,9 +642,16 @@ export function initOnline(room, role, narrator, tyler) {
             }
         });
 
+        window.addEventListener("blur", () => {
+            joinerHeld.left = joinerHeld.right = false;
+            if (gameState.fight) sendInputSnapshot(true);
+        });
+
         socket.on("pause_sync", (data) => {
             if (data.paused) {
                 gameState.fight = false;
+                clearInputs();
+                joinerHeld.left = joinerHeld.right = false;
                 document.getElementById("ready").style.display = "flex";
             } else {
                 gameState.fight = true;

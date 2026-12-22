@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as game from "../static/core.js";
+import { initInput, playerActions, resetActionFlags } from "../static/input.js";
 import { getMapping } from "../static/inputMapping.js";
 
 const canvas = { width: 1920, height: 960 };
@@ -64,4 +65,23 @@ test("fighters land on the floor and can jump again on the next press", () => {
         assert.equal(game.applyMovement(fighter, { jump: true }, canvas), false);
         for (let i = 0; i < 60; i++) fighter.stepPhysics();
     }
+});
+
+test("blur releases both directions and a quick punch fires only once", () => {
+    const handlers = {};
+    globalThis.window = { addEventListener: (name, fn) => handlers[name] = fn };
+    game.gameState.fight = true;
+    initInput("local", false);
+    const key = code => ({ code, preventDefault() {} });
+    handlers.keydown(key("KeyD"));
+    handlers.keyup(key("KeyD"));
+    assert.ok(playerActions.player_one.melee);
+    resetActionFlags("one");
+    handlers.keydown({ ...key("KeyD"), repeat: true });
+    assert.ok(!playerActions.player_one.melee);
+    handlers.keydown(key("KeyF"));
+    handlers.keydown(key("KeyJ"));
+    assert.ok(playerActions.player_one.right && playerActions.player_two.left);
+    handlers.blur();
+    assert.ok(!playerActions.player_one.right && !playerActions.player_two.left);
 });
