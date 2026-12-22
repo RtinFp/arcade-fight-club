@@ -325,16 +325,8 @@ document.addEventListener("DOMContentLoaded", () => {
         city.draw();
         flat.draw();
 
-        const isJoinerOnline = gameMode === "online" && window.PLAYER_ROLE !== "host";
-        if (isJoinerOnline) {
-            player_one.drawFrame();
-            player_two.drawFrame();
-        } else {
-            player_one.draw();
-            player_one.updateHitboxes();
-            player_two.draw();
-            player_two.updateHitboxes();
-        }
+        player_one.draw();
+        player_two.draw();
     }
 
     // Fixed-timestep clock (Gaffer-style accumulator). Paint as fast as the

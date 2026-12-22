@@ -33,3 +33,20 @@ test("running and jumping at either wall keeps both fighters on screen", () => {
         }
     }
 });
+
+test("punches and combos have the same reach after either fighter crosses over", () => {
+    game.initGameObjects();
+    for (const [hit, reach] of [[game.melee_box, game.MELEE_REACH], [game.combo_box, game.COMBO_REACH]]) {
+        for (const box1 of [game.player_one, game.player_two]) {
+            const box2 = box1 === game.player_one ? game.player_two : game.player_one;
+            box1.position.x = 900;
+            for (const dir of [-1, 1]) {
+                box1.facing = dir;
+                for (const distance of [-160, -10, 0, 80, 150, reach, reach + 1]) {
+                    box2.position.x = 900 + dir * distance;
+                    assert.equal(hit({ box1, box2 }), distance >= 0 && distance <= reach);
+                }
+            }
+        }
+    }
+});

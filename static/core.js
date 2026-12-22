@@ -4,6 +4,9 @@ export const TICK_HZ = 60;
 export const TICK_MS = 1000 / TICK_HZ;
 export const MAX_FRAME_MS = 100; // clamp huge pauses (tab switch, debugger)
 export const MAX_STEPS_PER_FRAME = 5; // avoid spiral-of-death catch-up
+// Distance between fighter centers, measured against the attack frames.
+export const MELEE_REACH = 280;
+export const COMBO_REACH = 305;
 export const ATTACK_ACTIVE_TICKS = 6; // ~100 ms at 60 Hz
 export const HITSTUN_LIGHT_TICKS = 12; // ~200 ms — can't act after a jab
 export const HITSTUN_HEAVY_TICKS = 24; // ~400 ms — combo / heavy connect
@@ -112,8 +115,6 @@ export class Sprite extends Background {
     constructor({
         position,
         velocity,
-        offset,
-        offset2,
         color = "red",
         img,
         scale = 1,
@@ -128,22 +129,8 @@ export class Sprite extends Background {
         this.color = color;
         this.health = 100;
         this.power_c = 0;
-        this.melee_base_offset = offset.x;
-        this.combo_base_offset = offset2.x;
-        this.melee_env = {
-            position: { x: this.position.x, y: this.position.y },
-            offset,
-            width: 280,
-            height: 50,
-        };
         this.melee = false;
         this.meleeTicks = 0;
-        this.combo_env = {
-            position: { x: this.position.x, y: this.position.y },
-            offset2,
-            width: 600,
-            height: 600,
-        };
         this.combo = false;
         this.comboTicks = 0;
         this.hitstunTicks = 0;
@@ -211,22 +198,6 @@ export class Sprite extends Background {
             c.fillText("DODGE", cx, this.position.y + 28);
             c.restore();
         }
-    }
-
-    updateHitboxes() {
-        const forward = this.facing;
-        const absMeleeOffset = Math.abs(this.melee_base_offset);
-        const absComboOffset = Math.abs(this.combo_base_offset);
-        this.melee_env.position.x = this.position.x + forward * absMeleeOffset;
-        this.melee_env.position.y = this.position.y + this.melee_env.offset.y;
-        this.combo_env.position.x = this.position.x + forward * absComboOffset;
-        this.combo_env.position.y = this.position.y + this.combo_env.offset2.y;
-    }
-
-    // Joiner / remote paint path — animation is stepped by the shared clock.
-    drawFrame() {
-        this.draw();
-        this.updateHitboxes();
     }
 
     tickAttackWindows() {
@@ -300,7 +271,6 @@ export class Sprite extends Background {
         }
 
         this.tickAttackWindows();
-        this.updateHitboxes();
     }
 
     update() {
@@ -412,22 +382,19 @@ export class Sprite extends Background {
     }
 }
 
+function inReach(attacker, defender, reach, top, bottom) {
+    const distance = (defender.position.x - attacker.position.x) * attacker.facing;
+    return distance >= 0 && distance <= reach &&
+        attacker.position.y + bottom >= defender.position.y &&
+        attacker.position.y + top <= defender.position.y + defender.height;
+}
+
 export function melee_box({ box1, box2 }) {
-    return (
-        box1.melee_env.position.x + box1.melee_env.width >= box2.position.x &&
-        box1.melee_env.position.x <= box2.position.x + box2.width &&
-        box1.melee_env.position.y + box1.melee_env.height >= box2.position.y &&
-        box1.melee_env.position.y <= box2.position.y + box2.height
-    );
+    return inReach(box1, box2, MELEE_REACH, 60, 110);
 }
 
 export function combo_box({ box1, box2 }) {
-    return (
-        box1.combo_env.position.x + box1.combo_env.width >= box2.position.x &&
-        box1.combo_env.position.x <= box2.position.x + box2.width &&
-        box1.combo_env.position.y + box1.combo_env.height >= box2.position.y &&
-        box1.combo_env.position.y <= box2.position.y + box2.height
-    );
+    return inReach(box1, box2, COMBO_REACH, -250, 350);
 }
 
 export let background_img, city, flat, player_one, player_two;
@@ -449,8 +416,6 @@ export function initGameObjects() {
     player_one = new Sprite({
         position: { x: 180, y: 70 },
         velocity: { x: 0, y: 3 },
-        offset: { x: 0, y: 60 },
-        offset2: { x: -250, y: -250 },
         img: "./static/img/narratorIdle.png",
         frames_max: 2,
         scale: 1.06,
@@ -468,8 +433,6 @@ export function initGameObjects() {
     player_two = new Sprite({
         position: { x: 1590, y: 70 },
         velocity: { x: 0, y: 3 },
-        offset: { x: -130, y: 60 },
-        offset2: { x: -250, y: -250 },
         img: "./static/img/tylerIdle.png",
         frames_max: 2,
         scale: 1.06,
