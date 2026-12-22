@@ -43,11 +43,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const p1Controls = document.querySelector(".p1_controls");
     const p2Controls = document.querySelector(".p2_controls");
     if (gameMode === "local") {
-        if (p1Controls) p1Controls.textContent = "Combo: S · Block: E";
-        if (p2Controls) p2Controls.textContent = "Combo: L · Block: I";
+        if (p1Controls) p1Controls.textContent = "Melee: D / Combo: S";
+        if (p2Controls) p2Controls.textContent = "Melee: K / Combo: L";
     } else {
-        if (p1Controls) p1Controls.textContent = "Combo: K · Block: J";
-        if (p2Controls) p2Controls.textContent = "Melee: L · Block: J";
+        if (p1Controls) p1Controls.textContent = "Combo: K";
+        if (p2Controls) p2Controls.textContent = "Melee: L";
     }
 
     initGameObjects();
@@ -135,7 +135,6 @@ document.addEventListener("DOMContentLoaded", () => {
         // Hitstun: eat inputs until the get-hit window ends (classic FG / Souls stagger).
         if (player.inHitstun()) {
             player.velocity.x = 0;
-            player.blocking = false;
             if (actions.jump) resetJumpFlag(playerIndex === 0 ? "one" : "two");
             if (actions.melee || actions.special) {
                 resetActionFlags(playerIndex === 0 ? "one" : "two");
@@ -144,13 +143,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         player.velocity.x = 0;
-        // Hold to guard — cancels into idle stance; no swinging while the shield is up.
-        player.blocking = !!actions.block && !player.melee && !player.combo;
-
-        if (player.blocking) {
-            // Plant your feet — no walking with the guard up.
-            player.velocity.x = 0;
-        } else if (actions.left) {
+        if (actions.left) {
             player.velocity.x = -players_velocity;
             player.switch_sprite("return");
             player.facing = -1;
@@ -170,7 +163,6 @@ document.addEventListener("DOMContentLoaded", () => {
             ) {
                 player.velocity.y = players_jump;
                 player.jumpCooldown = JUMP_COOLDOWN_TICKS;
-                player.blocking = false;
                 const audio = new Audio();
                 audio.src = "./static/sfx/jump.wav";
                 audio.play();
@@ -178,12 +170,12 @@ document.addEventListener("DOMContentLoaded", () => {
             resetJumpFlag(playerIndex === 0 ? "one" : "two");
         }
 
-        if (actions.melee && !player.blocking) {
+        if (actions.melee) {
             player.attack();
             resetActionFlags(playerIndex === 0 ? "one" : "two");
         }
 
-        if (actions.special && !player.blocking) {
+        if (actions.special) {
             if (player.power_c >= 100 && player.canSpecial()) {
                 if (playerIndex === 0) {
                     document.getElementById("player_one_combo_bar").style.background = "red";
@@ -195,23 +187,16 @@ document.addEventListener("DOMContentLoaded", () => {
                 player.power();
             }
             resetActionFlags(playerIndex === 0 ? "one" : "two");
-        } else if (actions.special) {
-            resetActionFlags(playerIndex === 0 ? "one" : "two");
         }
 
         if (player.velocity.y < 0) player.switch_sprite("jump");
     }
 
     function applyLightConnect(attacker, defender, attackerBarId, defenderHealthId) {
-        const defense = defender.resolveDefense("light");
         attacker.melee = false;
         attacker.meleeTicks = 0;
-        if (defense === "dodge") {
+        if (defender.isAirborne()) {
             defender.flashDodge();
-            return;
-        }
-        if (defense === "block") {
-            defender.flashBlock();
             return;
         }
         defender.hit();
@@ -221,14 +206,12 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function applyHeavyConnect(attacker, defender, defenderHealthId) {
-        const defense = defender.resolveDefense("heavy");
         attacker.combo = false;
         attacker.comboTicks = 0;
-        if (defense === "dodge") {
+        if (defender.isAirborne()) {
             defender.flashDodge();
             return;
         }
-        // Holding block does nothing against combo — only a timed jump dodge works.
         defender.heavyHit();
         document.querySelector(defenderHealthId).style.width = defender.health + "%";
     }
@@ -266,8 +249,6 @@ document.addEventListener("DOMContentLoaded", () => {
         } else {
             player_one.velocity.x = 0;
             player_two.velocity.x = 0;
-            player_one.blocking = false;
-            player_two.blocking = false;
         }
 
         player_one.stepPhysics();

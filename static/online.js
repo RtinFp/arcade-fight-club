@@ -37,7 +37,6 @@ const RECONCILE_BLEND = 0.35;
 const joinerHeld = {
     left: false,
     right: false,
-    block: false,
 };
 
 const snapshotBuffer = [];
@@ -98,7 +97,6 @@ function clearRemoteInputs() {
     remote.jump = false;
     remote.melee = false;
     remote.special = false;
-    remote.block = false;
 }
 
 function endMatchFromPeerLeave(data) {
@@ -148,7 +146,6 @@ function applyRemoteAction(actionData) {
         const s = actionData.state;
         remote.left = !!s.left;
         remote.right = !!s.right;
-        remote.block = !!s.block;
         return;
     }
 
@@ -172,9 +169,6 @@ function applyRemoteAction(actionData) {
             case ACTIONS.SPECIAL:
                 remote.special = true;
                 break;
-            case ACTIONS.BLOCK:
-                remote.block = true;
-                break;
         }
     } else if (actionData.type === "up") {
         switch (action) {
@@ -183,9 +177,6 @@ function applyRemoteAction(actionData) {
                 break;
             case ACTIONS.RIGHT:
                 remote.right = false;
-                break;
-            case ACTIONS.BLOCK:
-                remote.block = false;
                 break;
         }
     }
@@ -202,8 +193,6 @@ function packPlayer(player) {
         facing: player.facing,
         sprite: getSpriteName(player),
         frame: player.frames_current,
-        blocking: !!player.blocking,
-        blockFlash: player.blockFlashTicks > 0,
         dodgeFlash: player.dodgeFlashTicks > 0,
     };
 }
@@ -243,8 +232,6 @@ function lerpPlayer(older, newer, t, disc) {
         facing: disc.facing,
         sprite: disc.sprite,
         frame: disc.frame || 0,
-        blocking: !!disc.blocking,
-        blockFlash: !!disc.blockFlash,
         dodgeFlash: !!disc.dodgeFlash,
     };
 }
@@ -317,8 +304,6 @@ function applyPose(player, pose) {
     player.health = pose.health;
     player.power_c = pose.power;
     player.facing = pose.facing;
-    player.blocking = !!pose.blocking;
-    player.blockFlashTicks = pose.blockFlash ? 2 : 0;
     player.dodgeFlashTicks = pose.dodgeFlash ? 2 : 0;
     player.applyRemoteVisual(pose.sprite, pose.frame);
 }
@@ -348,8 +333,6 @@ function reconcileLocalPlayer(player, pose) {
     player.health = pose.health;
     player.power_c = pose.power;
     player.facing = pose.facing;
-    player.blocking = !!pose.blocking;
-    player.blockFlashTicks = pose.blockFlash ? 2 : 0;
     player.dodgeFlashTicks = pose.dodgeFlash ? 2 : 0;
     // Prefer host combat visuals; movement prediction only owns x/y between snaps.
     player.applyRemoteVisual(pose.sprite, pose.frame);
@@ -370,11 +353,7 @@ function predictLocalJoiner(ticks) {
     for (let i = 0; i < ticks; i++) {
         if (predJumpCd > 0) predJumpCd -= 1;
 
-        player_two.blocking = !!joinerHeld.block;
-
-        if (player_two.blocking) {
-            player_two.velocity.x = 0;
-        } else if (joinerHeld.left) {
+        if (joinerHeld.left) {
             player_two.velocity.x = -players_velocity;
             player_two.facing = -1;
         } else if (joinerHeld.right) {
@@ -404,8 +383,6 @@ function predictLocalJoiner(ticks) {
     if (!combatLock) {
         if (predVy < -1) {
             player_two.applyRemoteVisual("jump", player_two.frames_current);
-        } else if (player_two.blocking) {
-            player_two.applyRemoteVisual("idle", 0);
         } else if (joinerHeld.left) {
             player_two.applyRemoteVisual("return", player_two.frames_current);
         } else if (joinerHeld.right) {
@@ -425,7 +402,6 @@ function tryPredictJump() {
     if (player_two.position.y < floorY - 4) return;
     predVy = players_jump;
     predJumpCd = JUMP_COOLDOWN_TICKS;
-    player_two.blocking = false;
 }
 
 function applyUiBars(state) {
@@ -488,7 +464,6 @@ function sendInputSnapshot(force) {
         state: {
             left: joinerHeld.left,
             right: joinerHeld.right,
-            block: joinerHeld.block,
         },
     });
 }
@@ -635,18 +610,13 @@ export function initOnline(room, role, narrator, tyler) {
 
             if (action === ACTIONS.LEFT) joinerHeld.left = true;
             if (action === ACTIONS.RIGHT) joinerHeld.right = true;
-            if (action === ACTIONS.BLOCK) joinerHeld.block = true;
             if (action === ACTIONS.JUMP) tryPredictJump();
 
             const key = actionToKey(action);
             if (key) {
                 emitJoinerAction({ type: "down", key });
             }
-            if (
-                action === ACTIONS.LEFT ||
-                action === ACTIONS.RIGHT ||
-                action === ACTIONS.BLOCK
-            ) {
+            if (action === ACTIONS.LEFT || action === ACTIONS.RIGHT) {
                 sendInputSnapshot(true);
             }
         });
@@ -659,13 +629,8 @@ export function initOnline(room, role, narrator, tyler) {
 
             if (action === ACTIONS.LEFT) joinerHeld.left = false;
             if (action === ACTIONS.RIGHT) joinerHeld.right = false;
-            if (action === ACTIONS.BLOCK) joinerHeld.block = false;
 
-            if (
-                action === ACTIONS.LEFT ||
-                action === ACTIONS.RIGHT ||
-                action === ACTIONS.BLOCK
-            ) {
+            if (action === ACTIONS.LEFT || action === ACTIONS.RIGHT) {
                 const key = actionToKey(action);
                 if (key) emitJoinerAction({ type: "up", key });
                 sendInputSnapshot(true);
@@ -749,7 +714,6 @@ export function updateOnlineJoiner(frameMs = TICK_MS) {
             } else {
                 player_two.health = newest.p2.health;
                 player_two.power_c = newest.p2.power;
-                player_two.blocking = !!newest.p2.blocking;
                 player_two.applyRemoteVisual(newest.p2.sprite, newest.p2.frame);
             }
             applyUiBars(newest);
@@ -793,8 +757,6 @@ export function updateOnlineJoiner(frameMs = TICK_MS) {
         ) {
             player_two.applyRemoteVisual(newest.p2.sprite, newest.p2.frame);
         }
-        player_two.blocking = !!joinerHeld.block || !!newest.p2.blocking;
-        player_two.blockFlashTicks = newest.p2.blockFlash ? 2 : player_two.blockFlashTicks;
         player_two.dodgeFlashTicks = newest.p2.dodgeFlash ? 2 : player_two.dodgeFlashTicks;
     }
 
