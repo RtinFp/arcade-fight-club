@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")"
-if [ ! -x .venv/bin/python ]; then
-    python3 -m venv .venv
+if [ ! -x .afc-venv/bin/python ]; then
+    python3 -m venv .afc-venv
 fi
-if ! cmp -s requirements.txt .venv/installed.txt; then
-    .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt
-    cp requirements.txt .venv/installed.txt
+if ! cmp -s requirements.txt .afc-venv/installed.txt; then
+    .afc-venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt
+    cp requirements.txt .afc-venv/installed.txt
 fi
-exec .venv/bin/python app.py "$@"
+exec .afc-venv/bin/python app.py "$@"
