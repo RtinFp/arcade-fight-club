@@ -3,6 +3,7 @@ import {
     player_two,
     gameState,
     TICK_MS,
+    arenaX,
     gravity,
     players_velocity,
     players_jump,
@@ -297,7 +298,7 @@ function sampleBufferedState(renderTime) {
 }
 
 function applyPose(player, pose) {
-    player.position.x = pose.x;
+    player.position.x = arenaX(pose.x, player.width, document.querySelector("canvas").width);
     player.position.y = pose.y;
     player.velocity.x = 0;
     player.velocity.y = 0;
@@ -372,10 +373,7 @@ function predictLocalJoiner(ticks) {
             predVy = 0;
         }
 
-        if (player_two.position.x < -50) player_two.position.x = -50;
-        if (player_two.position.x > canvas.width - 50) {
-            player_two.position.x = canvas.width - 50;
-        }
+        player_two.position.x = arenaX(player_two.position.x, player_two.width, canvas.width);
     }
 
     player_two.velocity.y = 0;

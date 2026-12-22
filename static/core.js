@@ -20,6 +20,14 @@ export const combo_damage = 20;
 export const flat_point = 106;
 export const city_speed = 2;
 
+// Leave room for the widest punch frame, mirrored on the left.
+const EDGE_SPACE = 171;
+export function arenaX(x, width, canvasWidth) {
+    const limit = canvasWidth - width;
+    const inset = Math.min(EDGE_SPACE, limit / 2);
+    return Math.max(inset, Math.min(limit - inset, x));
+}
+
 // Mutable match outcome (avoid reassigning ES module bindings).
 export const matchResult = {
     winner: null,
@@ -277,7 +285,9 @@ export class Sprite extends Background {
 
     stepPhysics() {
         const canvas = document.querySelector("canvas");
-        this.position.x += this.velocity.x;
+        const nextX = this.position.x + this.velocity.x;
+        this.position.x = arenaX(nextX, this.width, canvas.width);
+        if (this.position.x !== nextX) this.velocity.x = 0;
         this.position.y += this.velocity.y;
 
         if (
@@ -437,7 +447,7 @@ export function initGameObjects() {
     });
 
     player_one = new Sprite({
-        position: { x: 150, y: 70 },
+        position: { x: 180, y: 70 },
         velocity: { x: 0, y: 3 },
         offset: { x: 0, y: 60 },
         offset2: { x: -250, y: -250 },
@@ -456,7 +466,7 @@ export function initGameObjects() {
     });
 
     player_two = new Sprite({
-        position: { x: 1640, y: 70 },
+        position: { x: 1590, y: 70 },
         velocity: { x: 0, y: 3 },
         offset: { x: -130, y: 60 },
         offset2: { x: -250, y: -250 },
