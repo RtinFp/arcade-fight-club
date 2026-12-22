@@ -156,13 +156,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (actions.special) {
             if (player.power_c >= 100 && player.canSpecial()) {
-                if (playerIndex === 0) {
-                    document.getElementById("player_one_combo_bar").style.background = "red";
-                    document.getElementById("player_one_combo_bar").style.width = "0%";
-                } else {
-                    document.getElementById("player_two_combo_bar").style.background = "red";
-                    document.getElementById("player_two_combo_bar").style.width = "0%";
-                }
                 player.power();
             }
             resetActionFlags(playerIndex === 0 ? "one" : "two");
@@ -171,7 +164,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (player.velocity.y < 0) player.switch_sprite("jump");
     }
 
-    function applyLightConnect(attacker, defender, attackerBarId, defenderHealthId) {
+    function applyLightConnect(attacker, defender) {
         attacker.melee = false;
         attacker.meleeTicks = 0;
         if (defender.isAirborne()) {
@@ -179,12 +172,10 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
         defender.hit();
-        attacker.power_c += 10;
-        document.querySelector(attackerBarId).style.width = attacker.power_c + "%";
-        document.querySelector(defenderHealthId).style.width = defender.health + "%";
+        attacker.power_c = Math.min(100, attacker.power_c + 10);
     }
 
-    function applyHeavyConnect(attacker, defender, defenderHealthId) {
+    function applyHeavyConnect(attacker, defender) {
         attacker.combo = false;
         attacker.comboTicks = 0;
         if (defender.isAirborne()) {
@@ -192,7 +183,6 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
         defender.heavyHit();
-        document.querySelector(defenderHealthId).style.width = defender.health + "%";
     }
 
     // City scroll + sprite sheets — same rate as physics, so 120 Hz monitors don't speed them up.
@@ -240,37 +230,18 @@ document.addEventListener("DOMContentLoaded", () => {
             (gameMode !== "online" || window.PLAYER_ROLE === "host")
         ) {
             if (melee_box({ box1: player_one, box2: player_two }) && player_one.melee) {
-                applyLightConnect(
-                    player_one,
-                    player_two,
-                    "#player_one_combo_bar",
-                    "#player_two_health_bar"
-                );
+                applyLightConnect(player_one, player_two);
             }
             if (melee_box({ box1: player_two, box2: player_one }) && player_two.melee) {
-                applyLightConnect(
-                    player_two,
-                    player_one,
-                    "#player_two_combo_bar",
-                    "#player_one_health_bar"
-                );
+                applyLightConnect(player_two, player_one);
             }
 
             if (combo_box({ box1: player_one, box2: player_two }) && player_one.combo) {
-                applyHeavyConnect(player_one, player_two, "#player_two_health_bar");
+                applyHeavyConnect(player_one, player_two);
             }
             if (combo_box({ box1: player_two, box2: player_one }) && player_two.combo) {
-                applyHeavyConnect(player_two, player_one, "#player_one_health_bar");
+                applyHeavyConnect(player_two, player_one);
             }
-
-            if (player_one.power_c >= 50)
-                document.getElementById("player_one_combo_bar").style.background = "yellow";
-            if (player_one.power_c >= 100)
-                document.getElementById("player_one_combo_bar").style.background = "rgb(0, 255, 0)";
-            if (player_two.power_c >= 50)
-                document.getElementById("player_two_combo_bar").style.background = "yellow";
-            if (player_two.power_c >= 100)
-                document.getElementById("player_two_combo_bar").style.background = "rgb(0, 255, 0)";
 
             if (player_one.health <= 0 || player_two.health <= 0) {
                 if (!gameState.gameOver) {
@@ -295,7 +266,22 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    function renderMeters(player, id) {
+        const health = document.getElementById(id + "_health_bar");
+        const power = document.getElementById(id + "_combo_bar");
+        const healthWidth = player.health + "%";
+        const powerWidth = player.power_c + "%";
+        if (health.style.width !== healthWidth) health.style.width = healthWidth;
+        if (power.style.width !== powerWidth) {
+            power.style.width = powerWidth;
+            power.style.background = player.power_c >= 100 ? "#53ff90" :
+                player.power_c >= 50 ? "#ffcd38" : "#ff456a";
+        }
+    }
+
     function renderFrame() {
+        renderMeters(player_one, "player_one");
+        renderMeters(player_two, "player_two");
         const canvas = document.querySelector("canvas");
         const c = canvas.getContext("2d");
         c.clearRect(0, 0, canvas.width, canvas.height);

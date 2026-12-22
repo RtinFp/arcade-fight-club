@@ -264,18 +264,6 @@ function drawPrediction(pose, dt, canvas) {
     player_two.applyRemoteVisual(sprite, pose.frame);
 }
 
-function applyUiBars(state) {
-    document.querySelector("#player_one_health_bar").style.width = state.p1.health + "%";
-    document.querySelector("#player_two_health_bar").style.width = state.p2.health + "%";
-    document.querySelector("#player_one_combo_bar").style.width = state.p1.power + "%";
-    document.querySelector("#player_two_combo_bar").style.width = state.p2.power + "%";
-
-    if (state.p1.power >= 50) document.getElementById("player_one_combo_bar").style.background = "yellow";
-    if (state.p1.power >= 100) document.getElementById("player_one_combo_bar").style.background = "rgb(0,255,0)";
-    if (state.p2.power >= 50) document.getElementById("player_two_combo_bar").style.background = "yellow";
-    if (state.p2.power >= 100) document.getElementById("player_two_combo_bar").style.background = "rgb(0,255,0)";
-}
-
 function applyGameOverFromState(state) {
     if (matchEnded || gameState.gameOver) return;
 
@@ -289,7 +277,6 @@ function applyGameOverFromState(state) {
     matchEnded = true;
     applyPose(player_one, state.p1);
     applyPose(player_two, state.p2);
-    applyUiBars(state);
     document.getElementById("ready").style.display = "none";
 
     document.querySelector("#log").style.display = "flex";
@@ -508,7 +495,6 @@ export function updateOnlineJoiner(frameMs, steps) {
     const newest = snapshotBuffer.at(-1);
     if (newest && newest.seq !== lastReconcileSeq) {
         reconcile(newest, canvas);
-        applyUiBars(newest);
     }
     for (let i = 0; i < steps; i++) stepJoiner(canvas);
     if (!newest) return;

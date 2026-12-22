@@ -315,7 +315,7 @@ export class Sprite extends Background {
     hit() {
         this.applyHitstun(HITSTUN_LIGHT_TICKS);
         this.switch_sprite("getHit");
-        this.health -= melee_damage;
+        this.health = Math.max(0, this.health - melee_damage);
         const audio = new Audio();
         audio.src = "./static/sfx/hit.mp3";
         audio.play();
@@ -324,7 +324,7 @@ export class Sprite extends Background {
     heavyHit() {
         this.applyHitstun(HITSTUN_HEAVY_TICKS);
         this.switch_sprite("getHit");
-        this.health -= combo_damage;
+        this.health = Math.max(0, this.health - combo_damage);
         const audio = new Audio();
         audio.src = "./static/sfx/combo.wav";
         audio.play();
