@@ -184,3 +184,35 @@ test("the joiner predicts charged combos and respects stun and cooldowns", () =>
         assert.equal(game.player_two.power_c, pose.power);
     }
 });
+
+test("slow links skip queued poses, prioritize damage and resume with current positions", () => {
+    const { handlers, sent } = start("host");
+    const frames = () => sent.filter(p => p.state).map(p => p.state);
+    for (let i = 0; i < 120; i++) online.updateOnlineHost();
+    assert.equal(frames().length, 8);
+    game.player_one.health--;
+    online.updateOnlineHost();
+    assert.equal(frames().at(-1).seq, 121);
+    handlers.opponent_action({ seq: 60, frame: 121, sentAt: 123 });
+    game.player_two.position.x = 333;
+    online.updateOnlineHost();
+    online.updateOnlineHost();
+    assert.equal(frames().at(-1).seq, 123);
+    assert.equal(frames().at(-1).p2.x, 333);
+    assert.equal(frames().at(-1).inputTime, 123);
+    assert.match(document.title, /\d+ ms$/);
+});
+
+test("joiner acknowledges the most recent snapshot and sends taps between heartbeats", () => {
+    const { handlers, sent } = start("joiner");
+    const pose = { x: 900, y: 504, vx: 0, vy: 0, hitstun: 0, jumpCooldown: 0,
+        health: 100, power: 0, facing: -1, sprite: "idle", frame: 0 };
+    handlers.game_state_update({ seq: 6, t: 100, ack: 0, p1: pose, p2: pose });
+    online.updateOnlineJoiner(game.TICK_MS, 1);
+    assert.equal(sent.at(-1).action.frame, 6);
+    playerActions.player_two.melee = true;
+    online.updateOnlineJoiner(game.TICK_MS, 1);
+    assert.equal(sent.at(-1).action.seq, 2);
+    assert.equal(sent.at(-1).action.melee, true);
+    assert.ok(Number.isFinite(sent.at(-1).action.sentAt));
+});

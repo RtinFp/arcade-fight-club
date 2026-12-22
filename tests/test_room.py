@@ -56,15 +56,25 @@ class MatchTest(unittest.TestCase):
         self.joiner.disconnect()
         self.host.disconnect()
 
+    def test_only_the_two_fighters_can_relay_their_own_updates(self):
+        packet = {"room": "ring", "action": {"seq": 5}, "state": {"seq": 6}}
+        self.joiner.emit("game_state", packet)
+        self.host.emit("player_action", packet)
+        self.assertEqual(self.joiner.get_received(), [])
+        self.assertEqual(self.host.get_received(), [])
+        self.joiner.emit("player_action", packet)
+        self.assertEqual(self.host.get_received()[0]["args"], [packet["action"]])
+        self.host.disconnect()
+        self.joiner.disconnect()
+
     def test_knockout_before_disconnect(self):
         app, browser, host, joiner = self.game, self.browser, self.host, self.joiner
         for seq in (1, 2, 3):
             state = {"seq": seq, "gameOver": seq == 3}
             host.emit("game_state", {"room": "ring", "state": state})
         host.disconnect()
-        app.socketio.sleep(0.07)
         events = joiner.get_received()
-        self.assertEqual([e["args"][0]["seq"] for e in events], [1, 3])
+        self.assertEqual([e["args"][0]["seq"] for e in events], [1, 2, 3])
         self.assertTrue(all(e["name"] == "game_state_update" for e in events))
         self.assertIsNone(app.get_room("ring"))
         joiner.disconnect()

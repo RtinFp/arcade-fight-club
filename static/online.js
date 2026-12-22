@@ -27,6 +27,14 @@ let previousInput = null;
 let lastInput = 0;
 let receivedAt = 0;
 const SEND_EVERY_TICKS = 3;
+const HEARTBEAT_TICKS = 6;
+const MAX_PENDING_FRAMES = 8;
+const pendingFrames = [];
+let lastHealth = null;
+let lastInputTime = null;
+let nextPingDisplay = 0;
+let gameTitle;
+
 const INPUT_TIMEOUT = 30;
 const INTERP_DELAY_MS = 50;
 const snapshotBuffer = [];
@@ -115,9 +123,23 @@ function showDisconnectMessage(msg) {
     if (title && msg) title.textContent = msg;
 }
 
+// Measure the trip through the relay and the other browser on one clock.
+function showRoundTrip(sentAt) {
+    const now = performance.now();
+    if (!Number.isFinite(sentAt) || now < nextPingDisplay || sentAt > now) return;
+    document.title = gameTitle + " | " + Math.round(now - sentAt) + " ms";
+    nextPingDisplay = now + 1000;
+}
+
 function applyRemoteAction(input) {
     if (!gameState.fight || gameState.gameOver || !input) return;
     if (!Number.isSafeInteger(input.seq) || input.seq <= lastInput) return;
+    const ack = pendingFrames.findIndex(frame => frame.seq === input.frame);
+    if (ack >= 0) {
+        showRoundTrip(pendingFrames[ack].sentAt);
+        pendingFrames.splice(0, ack + 1);
+    }
+    lastInputTime = input.sentAt;
     lastInput = input.seq;
     receivedAt = simTick;
     const remote = playerActions.player_two;
@@ -153,6 +175,7 @@ function packPlayer(player) {
 function pushSnapshot(state) {
     if (!Number.isSafeInteger(state.seq) || !Number.isFinite(state.t)) return;
     if (snapshotBuffer.length && state.seq <= snapshotBuffer.at(-1).seq) return;
+    showRoundTrip(state.inputTime);
     snapshotBuffer.push(state);
     if (snapshotBuffer.length > 8) snapshotBuffer.shift();
 }
@@ -262,7 +285,7 @@ function stepJoiner(canvas) {
     previousInput = input;
     unconfirmed.push(input);
     if (unconfirmed.length > 60) unconfirmed.shift();
-    if (changed || inputTick % SEND_EVERY_TICKS === 0) {
+    if (changed || inputTick % HEARTBEAT_TICKS === 0) {
         emitJoinerAction(input);
     }
     actions.jump = actions.melee = actions.special = false;
@@ -332,7 +355,10 @@ function resetJoinerBuffer() {
 
 function emitJoinerAction(action) {
     if (!connectionAlive || !socket || !roomId) return;
-    socket.emit("player_action", { room: roomId, action });
+    socket.emit("player_action", {
+        room: roomId,
+        action: { ...action, frame: snapshotBuffer.at(-1)?.seq, sentAt: performance.now() },
+    });
 }
 
 export function getSocket() {
@@ -352,6 +378,8 @@ export function isMatchEnded() {
 }
 
 export function setPaused(paused) {
+    pendingFrames.length = 0;
+    lastInputTime = null;
     gameState.fight = !paused;
     gameState.paused = paused;
     clearInputs();
@@ -398,6 +426,9 @@ export function leaveMatch(onDone) {
 }
 
 export function initOnline(room, role, narrator, tyler) {
+    gameTitle = document.title?.split(" | ")[0] || "Arcade Fight Club!";
+    nextPingDisplay = 0;
+    lastHealth = null;
     roomId = room;
     isHost = role === "host";
     narrator_title = narrator;
@@ -498,7 +529,15 @@ export function updateOnlineHost() {
     simTick += 1;
     if (simTick - receivedAt >= INPUT_TIMEOUT) clearRemoteInputs();
     const gameOver = player_one.health <= 0 || player_two.health <= 0;
-    if (!gameOver && simTick % SEND_EVERY_TICKS !== 0) return;
+    // Skip old movement instead of filling the WebSocket with poses the
+    // joiner hasn't seen yet. Reserve room for immediate damage updates.
+    const hit = lastHealth && (player_one.health !== lastHealth[0] || player_two.health !== lastHealth[1]);
+    if (!gameOver) {
+        if (!hit && simTick % SEND_EVERY_TICKS !== 0) return;
+        if (pendingFrames.length >= MAX_PENDING_FRAMES + (hit ? 2 : 0)) return;
+    }
+    lastHealth = [player_one.health, player_two.health];
+    pendingFrames.push({ seq: simTick, sentAt: performance.now() });
 
     let winner = null;
     const p1Name = window.PLAYER_ONE_NAME || narrator_title;
@@ -509,6 +548,7 @@ export function updateOnlineHost() {
     const state = {
         seq: simTick,
         ack: lastInput,
+        inputTime: lastInputTime,
         heldTicks: lastInput ? simTick - receivedAt - 1 : 0,
         t: simTick * TICK_MS,
         p1: packPlayer(player_one),
@@ -536,6 +576,11 @@ export function updateOnlineJoiner(frameMs, steps) {
     for (let i = 0; i < steps; i++) stepJoiner(canvas);
 
     const opponent = { ...sampleOpponent(frameMs, newest) };
+    if (newest.p1.health < player_one.health) {
+        // Show a confirmed hit immediately, including on a slow connection.
+        playbackTime = newest.t;
+        Object.assign(opponent, newest.p1);
+    }
     opponent.y = Math.min(opponent.y, canvas.height - flat_point - player_one.height);
     applyPose(player_one, opponent);
     player_one.health = newest.p1.health;

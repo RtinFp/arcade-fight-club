@@ -30,47 +30,9 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 _recent_scores = {}
 _SCORE_DEDUP_SEC = 45
 
-# Host→joiner snapshots: keep latest only and pace emits so Socket.IO never
-# builds a multi-second FIFO of historical poses (the ~20s joiner lag bug).
-_STATE_EMIT_INTERVAL = 0.05  # 20 Hz max
-_latest_game_state = {}
-_last_state_emit = {}
-_pending_state_emit = {}
-
-
-def clear_room_net_state(room_id):
-    _latest_game_state.pop(room_id, None)
-    _last_state_emit.pop(room_id, None)
-    _pending_state_emit.pop(room_id, None)
-
-
-def _emit_latest_game_state(room_id, skip_sid):
-    state = _latest_game_state.get(room_id)
-    if state is None:
-        return
-    _last_state_emit[room_id] = time.monotonic()
-    _pending_state_emit.pop(room_id, None)
-    socketio.emit(
-        "game_state_update",
-        state,
-        room=room_id,
-        skip_sid=skip_sid,
-    )
-
-
-def _schedule_state_emit(room_id, skip_sid, delay):
-    if _pending_state_emit.get(room_id):
-        return
-
-    def _flush():
-        eventlet.sleep(delay)
-        _pending_state_emit.pop(room_id, None)
-        if room_id not in _latest_game_state:
-            return
-        _emit_latest_game_state(room_id, skip_sid)
-
-    _pending_state_emit[room_id] = True
-    socketio.start_background_task(_flush)
+# The host paces snapshots and limits outstanding frames per match.
+# Keep the relay path free of timers and per-frame database lookups.
+_active_matches = {}
 
 
 def get_db():
@@ -234,7 +196,7 @@ def delete_room(room_id):
     db.execute("DELETE FROM rooms WHERE room_id = ?", (room_id,))
     db.commit()
     db.close()
-    clear_room_net_state(room_id)
+    _active_matches.pop(room_id, None)
 
 
 def end_match_for_peer(room_id, leaving_sid, reason="disconnect"):
@@ -571,6 +533,7 @@ def handle_join_game(data):
 
     room = get_room(room_id)
     if room and room["host_sid"] and room["joiner_sid"]:
+        _active_matches[room_id] = (room["host_sid"], room["joiner_sid"])
         emit(
             "both_joined",
             {"host": room["host_username"], "joiner": room["joiner_username"]},
@@ -584,9 +547,10 @@ def handle_player_action(data):
         return
     room_id = data.get("room")
     action = data.get("action")
-    if not room_id or action is None:
+    players = _active_matches.get(room_id)
+    if not players or request.sid != players[1] or not isinstance(action, dict):
         return
-    emit("opponent_action", action, room=room_id, skip_sid=request.sid)
+    emit("opponent_action", action, to=players[0])
 
 
 @socketio.on("game_state")
@@ -595,28 +559,13 @@ def handle_game_state(data):
         return
     room_id = data.get("room")
     state = data.get("state")
-    if not room_id or not isinstance(state, dict):
+    players = _active_matches.get(room_id)
+    if not players or request.sid != players[0] or not isinstance(state, dict):
         return
 
-    # A knockout must reach the joiner before a leave or disconnect can
-    # turn it into a forfeit. Bypass the ordinary movement update timer.
+    emit("game_state_update", state, to=players[1])
     if state.get("gameOver"):
-        room = get_room(room_id)
-        if not room or room["host_sid"] != request.sid:
-            return
-        emit("game_state_update", state, room=room_id, skip_sid=request.sid)
         delete_room(room_id)
-        return
-
-    # Always overwrite — only the freshest pose matters for a render client.
-    _latest_game_state[room_id] = state
-    now = time.monotonic()
-    last = _last_state_emit.get(room_id, 0.0)
-    wait = _STATE_EMIT_INTERVAL - (now - last)
-    if wait <= 0:
-        _emit_latest_game_state(room_id, request.sid)
-    else:
-        _schedule_state_emit(room_id, request.sid, wait)
 
 
 @socketio.on("pause_request")
